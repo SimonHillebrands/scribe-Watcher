@@ -82,6 +82,16 @@ class TestSinkPusher(unittest.TestCase):
         self.assertLessEqual(len(out["analyzer"]), 80)
         self.assertNotIn("activity", out)  # verdicts stay local; the sink derives
 
+    def test_source_forced_into_sink_pattern(self) -> None:
+        # The sink refuses the whole batch on ^[a-z][a-z0-9_]{0,39}$ violations (PI-445),
+        # so a free-form SOURCE_NAME must be normalized, never passed through.
+        _insert_obs(self.db, 1)
+        row = self.db.get_observations_after_id(0)[0]
+        row["source"] = "Desk-Cam 2!"
+        out = serialize_observation(row)
+        self.assertRegex(out["source"], r"^[a-z][a-z0-9_]{0,39}$")
+        self.assertEqual(out["source"], "desk_cam_2_")
+
     def test_old_sink_without_accepts_header_gets_no_rows(self) -> None:
         _insert_obs(self.db, 3)
         pusher = self._pusher(lambda req: httpx.Response(204))

@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 import threading
-import time
 from datetime import timedelta
 from typing import Any
 
@@ -31,13 +32,27 @@ _VALID_DRINKS = {"coffee", "water", "tea", "beer", "wine", "soda", "energy_drink
 _MAX_BACKOFF_SECONDS = 900.0
 
 
+_SOURCE_RE = re.compile(r"[^a-z0-9_]")
+
+
 def _clamp(value: Any, lo: float, hi: float) -> float | None:
     if value is None:
         return None
     try:
-        return max(lo, min(hi, float(value)))
+        num = float(value)
     except (TypeError, ValueError):
         return None
+    if not math.isfinite(num):
+        return None
+    return max(lo, min(hi, num))
+
+
+def _clean_source(raw: Any) -> str:
+    """Force the source into the sink's ^[a-z][a-z0-9_]{0,39}$ rule."""
+    cleaned = _SOURCE_RE.sub("_", str(raw or "desk_cam").strip().lower())[:40]
+    if not cleaned or not cleaned[0].isalpha():
+        cleaned = ("cam_" + cleaned)[:40].rstrip("_") or "desk_cam"
+    return cleaned
 
 
 def serialize_observation(row: dict[str, Any], *, analyzer_suffix: str = "") -> dict[str, Any]:
@@ -67,7 +82,7 @@ def serialize_observation(row: dict[str, Any], *, analyzer_suffix: str = "") -> 
 
     out: dict[str, Any] = {
         "ts_ms": int(parse_utc_iso(row["ts"]).timestamp() * 1000),
-        "source": str(row.get("source") or "desk_cam")[:40],
+        "source": _clean_source(row.get("source")),
         "analyzer": analyzer[:80],
         "person_count": person_count,
         "presence_confidence": _clamp(row.get("confidence"), 0.0, 1.0),
