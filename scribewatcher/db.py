@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS idx_events_cat_name_ts ON events(category, name, ts);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -300,6 +305,39 @@ class Database:
                     (start_utc, end_utc),
                 ).fetchall()
         return [self._row_to_event(r) for r in rows]
+
+    def get_sync_value(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_sync_value(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO sync_state (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            self._conn.commit()
+
+    def get_observations_after_id(self, after_id: int, *, limit: int = 500) -> list[dict[str, Any]]:
+        """Return observations with id > after_id, oldest first (the push outbox read)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM observations WHERE id > ? ORDER BY id ASC LIMIT ?",
+                (after_id, max(1, limit)),
+            ).fetchall()
+        return [self._row_to_observation(r) for r in rows]
+
+    def prune_pushed_observations(self, *, max_pushed_id: int, before_utc_iso: str) -> int:
+        """Delete observations already pushed to the sink (id <= watermark) older than the cutoff."""
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM observations WHERE id <= ? AND ts < ?",
+                (max_pushed_id, before_utc_iso),
+            )
+            self._conn.commit()
+            return cur.rowcount
 
     def get_latest_observation(self) -> dict[str, Any] | None:
         with self._lock:

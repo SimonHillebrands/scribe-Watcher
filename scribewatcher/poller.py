@@ -129,13 +129,16 @@ class TrackerPoller:
 
             obs = self._analyzer.analyze(frame_bgr, jpeg_bytes)
 
-            # 3-frame rolling median on posture_score to suppress single-frame Pose jitter
+            # 3-frame rolling median on posture_score to suppress single-frame Pose jitter.
+            # The raw score stays in the stored row (the sink re-derives above raw data);
+            # the smoothed value is used for activity classification and live status only.
+            smoothed_posture = obs.posture_score
             if not obs.presence:
                 self._posture_window.clear()
             elif obs.posture_score is not None:
-                obs.meta["raw_posture_score"] = obs.posture_score
                 self._posture_window.append(float(obs.posture_score))
-                obs.posture_score = round(float(median(self._posture_window)), 1)
+                smoothed_posture = round(float(median(self._posture_window)), 1)
+                obs.meta["smoothed_posture_score"] = smoothed_posture
 
             # Apply rolling talking-streak smoothing for CV analyzer
             if obs.analyzer == "cv":
@@ -147,7 +150,7 @@ class TrackerPoller:
                     presence=obs.presence,
                     phone_detected=obs.phone_detected,
                     talking_sustained=talking_sustained,
-                    posture_score=obs.posture_score,
+                    posture_score=smoothed_posture,
                     head_yaw=obs.head_yaw,
                     head_pitch=obs.head_pitch,
                 )
@@ -243,7 +246,7 @@ class TrackerPoller:
                 "ts": now_ts,
                 "presence": obs.presence,
                 "activity": obs.activity,
-                "posture_score": obs.posture_score,
+                "posture_score": obs.meta.get("smoothed_posture_score", obs.posture_score),
                 "phone_detected": obs.phone_detected,
                 "cup_detected": obs.cup_detected,
                 "drinking_detected": obs.drinking_detected,

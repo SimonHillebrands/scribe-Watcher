@@ -98,6 +98,13 @@ class Settings:
     # Storage
     db_path: Path = field(default_factory=lambda: Path("data/scribewatcher.db"))
 
+    # scribe-sink push (off unless both SINK_URL and SINK_TOKEN are set)
+    sink_url: str = ""
+    sink_token: str = ""
+    sink_push_interval_seconds: float = 120.0
+    sink_batch_max: int = 500
+    sink_retention_days: float = 14.0  # prune pushed rows older than this; 0 keeps forever
+
     # Server & NFC Events
     server_host: str = "0.0.0.0"
     server_port: int = 8765
@@ -196,6 +203,11 @@ class Settings:
             vlm_max_image_width=max(256, _env_int("VLM_MAX_IMAGE_WIDTH", 1024)),
             vlm_drink_guide=os.getenv("VLM_DRINK_GUIDE", "").strip(),
             db_path=Path(os.getenv("DB_PATH", "data/scribewatcher.db")),
+            sink_url=os.getenv("SINK_URL", "").strip().rstrip("/"),
+            sink_token=os.getenv("SINK_TOKEN", "").strip(),
+            sink_push_interval_seconds=max(10.0, _env_float("SINK_PUSH_INTERVAL_SECONDS", 120.0)),
+            sink_batch_max=max(1, min(500, _env_int("SINK_BATCH_MAX", 500))),
+            sink_retention_days=max(0.0, _env_float("SINK_RETENTION_DAYS", 14.0)),
             server_host=os.getenv("SERVER_HOST", "0.0.0.0").strip(),
             server_port=_env_int("SERVER_PORT", 8765),
             api_token=os.getenv("API_TOKEN", "").strip(),

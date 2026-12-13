@@ -31,6 +31,7 @@ from scribewatcher.db import Database, local_day_bounds_utc, utc_now
 from scribewatcher.live import live_mjpeg_generator
 from scribewatcher.poller import TrackerPoller
 from scribewatcher.recorder import RTSPRecorder, list_recordings, purge_all_recordings
+from scribewatcher.sink import SinkPusher
 
 _STATIC_DIR = Path(__file__).parent / "static"
 
@@ -83,6 +84,7 @@ def create_app(
     *,
     poller: TrackerPoller | None = None,
     recorder: RTSPRecorder | None = None,
+    sink_pusher: SinkPusher | None = None,
     auto_start_poller: bool = False,
 ) -> Starlette:
     """Create the ASGI app wired to the shared SQLite DB, optional poller, and optional recorder."""
@@ -93,9 +95,13 @@ def create_app(
             recorder.start()
         if poller is not None and auto_start_poller:
             poller.start()
+        if sink_pusher is not None and auto_start_poller:
+            sink_pusher.start()
         try:
             yield
         finally:
+            if sink_pusher is not None and auto_start_poller:
+                sink_pusher.stop()
             if poller is not None and auto_start_poller:
                 poller.stop()
             if recorder is not None and auto_start_poller:
@@ -156,11 +162,17 @@ def create_app(
             }
         )
         latest_db = db.get_latest_observation()
+        sink_state = (
+            sink_pusher.status()
+            if sink_pusher is not None
+            else {"enabled": bool(settings.sink_url and settings.sink_token), "running": False}
+        )
         return JSONResponse(
             {
                 "ram_only": settings.is_ram_only,
                 "poller": poller_state,
                 "recorder": recorder_state,
+                "sink": sink_state,
                 "latest_observation": latest_db,
                 "known_meds": settings.known_meds,
                 "event_debounce_seconds": settings.event_debounce_seconds,

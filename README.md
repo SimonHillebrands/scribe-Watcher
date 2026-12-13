@@ -58,6 +58,7 @@ full annotated list. The essentials:
 | `EVENT_DEBOUNCE_SECONDS` | `300` | Ignore duplicate NFC taps within this window |
 | `KNOWN_MEDS` | see `.env.example` | Quick buttons / checklist on the dashboard |
 | `VLM_*` | see `.env.example` | Optional VLM enrichment: LM Studio, Ollama, OpenAI, Gemini, Anthropic |
+| `SINK_URL` / `SINK_TOKEN` | *(blank)* | Push observations to scribe-sink over the tailnet (see below) |
 
 ## NFC / webhook med logging
 
@@ -102,6 +103,20 @@ python -m scribewatcher                  # poller + dashboard server
 | `GET /api/live.mjpeg` | On-demand live detector stream (RAM-only) |
 | `GET /api/recordings`, `POST /api/recordings/purge`, `GET /media/...` | Tuning recordings |
 | `POST /api/vlm/test` | One-shot VLM test against a snapshot |
+
+## scribe-sink integration
+
+When `SINK_URL` and `SINK_TOKEN` are set, a background pusher batches stored observations
+(structured metadata only — pixels never leave the poller's RAM) to scribe-sink's
+`POST /v1/batch` as a `camera_observations` array, making the sink the long-term system of
+record: backups, trends, and derivations happen there. The local SQLite DB acts as an
+outbox — rows are sent oldest-first above a persistent watermark that advances only when
+the sink answers 2xx **and** names `camera_observations` in `X-Scribe-Sink-Accepts`
+(a sink without PI-445 ignores unknown arrays, so the pusher probes and stays quiet until
+the sink announces support). Pushed rows older than `SINK_RETENTION_DAYS` (default 14) are
+pruned locally; unpushed rows are never pruned. Rows carry raw measurements (unsmoothed
+posture, mouth ratio, detection flags) plus an analyzer version stamp; verdicts like the
+activity label stay local, since the sink derives interpretation above raw data.
 
 ## Tests
 

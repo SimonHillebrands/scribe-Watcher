@@ -205,10 +205,14 @@ class TestAnalyzersAndCamera(unittest.TestCase):
             o1 = poller.poll_once()
             o2 = poller.poll_once()
             o3 = poller.poll_once()
+            # PI-446: the stored row keeps the raw score (the sink derives above raw);
+            # the median lives in meta and drives classification/live status only.
             self.assertEqual(o1.posture_score, 92.0)
-            self.assertEqual(o2.meta["raw_posture_score"], 4.0)
-            # After 3 frames [92.0, 4.0, 95.0], median restores to 92.0
-            self.assertEqual(o3.posture_score, 92.0)
+            self.assertEqual(o2.posture_score, 4.0)
+            self.assertEqual(o2.meta["smoothed_posture_score"], 48.0)
+            # After 3 frames [92.0, 4.0, 95.0], the median suppresses the spike
+            self.assertEqual(o3.posture_score, 95.0)
+            self.assertEqual(o3.meta["smoothed_posture_score"], 92.0)
             poller.stop()
             db.close()
 
