@@ -1,0 +1,7 @@
+# Core server, HTTP client, config, and image decoding in RAM
+starlette>=0.40.0
+uvicorn>=0.30.0
+httpx>=0.27.0
+python-dotenv>=1.0.0
+numpy>=1.23.0,<2.0.0
+opencv-python-headless>=4.8.0

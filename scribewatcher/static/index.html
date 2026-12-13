@@ -1,0 +1,1458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScribeWatcher — Local Desk &amp; Meds Timeline</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #263348;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --working: #10b981;
+      --meeting: #6366f1;
+      --phone: #f59e0b;
+      --idle: #64748b;
+      --away: #1e293b;
+      --med: #ec4899;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 20px 20px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: -0.02em;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .badge.live {
+      background: rgba(56, 189, 248, 0.14);
+      color: #7dd3fc;
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+    .badge.warn {
+      background: rgba(245, 158, 11, 0.14);
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.3);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button, input[type="date"], select {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    button:hover { background: var(--panel-2); }
+    button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px 16px;
+    }
+    .kpi-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .kpi-value {
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+    .legend {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+    .timeline-box {
+      position: relative;
+      padding-top: 28px;
+      padding-bottom: 24px;
+    }
+    .timeline-track {
+      position: relative;
+      height: 44px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .timeline-seg {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      min-width: 2px;
+      transition: filter 0.12s ease;
+    }
+    .timeline-seg:hover {
+      filter: brightness(1.22);
+      z-index: 2;
+    }
+    .med-pin {
+      position: absolute;
+      top: 4px;
+      transform: translateX(-50%);
+      z-index: 5;
+      cursor: pointer;
+    }
+    .med-pin-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--med);
+      border: 2px solid #fff;
+      margin: 0 auto;
+      box-shadow: 0 0 0 2px rgba(236, 72, 153, 0.35);
+    }
+    .med-pin-stem {
+      width: 2px;
+      height: 56px;
+      background: rgba(236, 72, 153, 0.7);
+      margin: 0 auto;
+    }
+    .axis-labels {
+      position: relative;
+      height: 20px;
+      margin-top: 6px;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .axis-tick {
+      position: absolute;
+      transform: translateX(-50%);
+      white-space: nowrap;
+    }
+    .tooltip {
+      position: fixed;
+      pointer-events: none;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      color: var(--text);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      z-index: 999;
+      max-width: 290px;
+      display: none;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 16px;
+    }
+    @media (max-width: 880px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    .med-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .med-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .med-btn.taken {
+      border-color: rgba(16, 185, 129, 0.5);
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+    }
+    .toast {
+      font-size: 0.8rem;
+      min-height: 20px;
+      margin-bottom: 10px;
+      color: var(--accent);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .scroll-table {
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 600;
+      text-transform: capitalize;
+    }
+    .tag-working { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; }
+    .tag-meeting { background: rgba(99, 102, 241, 0.18); color: #a5b4fc; }
+    .tag-phone { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .tag-idle { background: rgba(100, 116, 139, 0.25); color: #cbd5e1; }
+    .tag-away { background: rgba(30, 41, 59, 0.7); color: #94a3b8; }
+    .tag-med { background: rgba(236, 72, 153, 0.18); color: #f9a8d4; }
+    .del-btn {
+      padding: 3px 7px;
+      font-size: 0.73rem;
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.3);
+      background: transparent;
+    }
+    .del-btn:hover { background: rgba(239, 68, 68, 0.15); }
+    .empty {
+      color: var(--muted);
+      font-size: 0.86rem;
+      padding: 18px 0;
+      text-align: center;
+    }
+    svg.posture-chart {
+      width: 100%;
+      height: 170px;
+      display: block;
+    }
+    .small-note {
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+    .tuning-panel {
+      margin-top: 16px;
+    }
+    .snap-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    .snap-card {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .snap-card:hover { border-color: var(--accent); }
+    .snap-card img {
+      width: 100%;
+      height: 100px;
+      object-fit: cover;
+      display: block;
+    }
+    .snap-meta {
+      padding: 5px 7px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .video-player {
+      width: 100%;
+      max-height: 360px;
+      background: #000;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .viewer-stage {
+      position: relative;
+      background: #020617;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .viewer-stage:fullscreen {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      background: #000;
+      border: none;
+      border-radius: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    .live-snap-img {
+      width: 100%;
+      max-height: 360px;
+      object-fit: contain;
+      background: #020617;
+      cursor: pointer;
+      display: block;
+    }
+    .viewer-stage:fullscreen .live-snap-img {
+      width: 100vw;
+      height: calc(100vh - 54px);
+      max-height: none;
+      background: #000;
+    }
+    .fs-toolbar {
+      display: none;
+      width: 100%;
+      padding: 8px 14px;
+      background: rgba(11, 17, 32, 0.92);
+      border-top: 1px solid var(--border);
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .viewer-stage:fullscreen .fs-toolbar {
+      display: flex;
+    }
+    .viewer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .box-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-bottom: 10px;
+      padding: 7px 10px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .box-legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.85);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 20px;
+    }
+    .modal.open { display: flex; }
+    .modal img {
+      max-width: 95vw;
+      max-height: 90vh;
+      border-radius: 10px;
+      border: 1px solid #334155;
+    }
+    .vlm-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .vlm-row input[type="text"], .vlm-row input[type="password"] {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 0.83rem;
+      min-width: 170px;
+      flex: 1;
+    }
+    .vlm-output {
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      max-height: 220px;
+      overflow-y: auto;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>ScribeWatcher</h1>
+        <span id="privacyBadge" class="badge"><span class="dot"></span>RAM-ONLY &middot; 0 FRAMES ON DISK</span>
+        <span id="pollerBadge" class="badge live"><span class="dot"></span>Connecting...</span>
+      </div>
+      <div class="controls">
+        <button id="prevDayBtn" title="Previous day">&larr;</button>
+        <input id="datePicker" type="date" />
+        <button id="nextDayBtn" title="Next day">&rarr;</button>
+        <button id="todayBtn">Today</button>
+        <button id="spanToggleBtn" title="Toggle Active Hours vs Full 24h">Span: Active</button>
+        <button id="autoRefreshBtn" class="active">Auto: ON</button>
+        <button id="exportCsvBtn">Export CSV</button>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="card">
+        <div class="kpi-label">Working</div>
+        <div class="kpi-value" id="kpiWorking">--</div>
+        <div class="kpi-sub" id="kpiFocusPct">--</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Meetings</div>
+        <div class="kpi-value" id="kpiMeeting">--</div>
+        <div class="kpi-sub" id="kpiTalkingHits">--</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Phone</div>
+        <div class="kpi-value" id="kpiPhone">--</div>
+        <div class="kpi-sub" id="kpiPhoneHits">--</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Avg Posture</div>
+        <div class="kpi-value" id="kpiPosture">--</div>
+        <div class="kpi-sub" id="kpiPostureSub">0-100 upright score</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Drinking / Sips</div>
+        <div class="kpi-value" id="kpiCup">--</div>
+        <div class="kpi-sub" id="kpiAwaySub">--</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Meds &amp; Supps</div>
+        <div class="kpi-value" id="kpiMeds">--</div>
+        <div class="kpi-sub" id="kpiMedsSub">NFC + manual logs</div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom: 16px;">
+      <div class="section-head">
+        <h2>Daily Activity &amp; Medication Timeline</h2>
+        <div class="legend">
+          <span><i class="swatch" style="background: var(--working)"></i>Working</span>
+          <span><i class="swatch" style="background: var(--meeting)"></i>Meeting</span>
+          <span><i class="swatch" style="background: var(--phone)"></i>Phone</span>
+          <span><i class="swatch" style="background: var(--idle)"></i>Idle</span>
+          <span><i class="swatch" style="background: var(--away); border: 1px solid #334155"></i>Away</span>
+          <span><i class="swatch" style="background: var(--med); border-radius: 50%"></i>Med / NFC Tap</span>
+        </div>
+      </div>
+      <div id="timelineWrap" class="timeline-box">
+        <div id="timelineTrack" class="timeline-track"></div>
+        <div id="medPinsLayer"></div>
+        <div id="axisLabels" class="axis-labels"></div>
+      </div>
+      <div id="timelineEmpty" class="empty" style="display:none;">
+        No observations recorded for this day yet. Run the tracker or start with <code>--seed-demo</code> to preview.
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Posture Trend</h2>
+        <span class="small-note" style="margin:0;">Higher = more upright &amp; level shoulders</span>
+      </div>
+      <svg id="postureChart" class="posture-chart" viewBox="0 0 1000 170" preserveAspectRatio="none"></svg>
+      <div id="postureEmpty" class="empty" style="display:none;">No posture samples for this day.</div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="section-head">
+          <h2>Meds &amp; Supplements (NFC / Quick Tap)</h2>
+          <span class="small-note" style="margin:0;" id="debounceInfo">Debounce: 300s</span>
+        </div>
+        <div id="medPills" class="med-pills"></div>
+        <div id="tapToast" class="toast"></div>
+        <div class="scroll-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Item</th>
+                <th>Source</th>
+                <th>Notes</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="eventsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h2>Activity Segments</h2>
+          <span class="small-note" style="margin:0;" id="obsCountNote">0 polls</span>
+        </div>
+        <div class="scroll-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>State</th>
+                <th>Duration</th>
+                <th>Posture</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="segmentsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tuningPanel" class="card tuning-panel">
+      <div class="section-head">
+        <h2>Live Detector &amp; Tuning Inspector</h2>
+        <div class="controls">
+          <span class="small-note" style="margin:0;" id="storageSummary">0 MB stored</span>
+          <select id="minConfSelect" title="Filter out boxes below this probability">
+            <option value="0.15">Conf &ge; 15%</option>
+            <option value="0.25" selected>Conf &ge; 25%</option>
+            <option value="0.35">Conf &ge; 35%</option>
+            <option value="0.50">Conf &ge; 50%</option>
+            <option value="0.65">Conf &ge; 65%</option>
+          </select>
+          <button id="classFilterBtn" title="Toggle between tracked desk classes vs all YOLO classes">Classes: All</button>
+          <button id="liveMainBtn" title="Run live YOLO+MediaPipe boxes on 4MP RTSP stream">Live Detector (4MP)</button>
+          <button id="liveSubBtn" title="Run live YOLO+MediaPipe boxes on faster sub-stream">Live Detector (Fast)</button>
+          <button id="stopLiveBtn" style="display:none;border-color:#ef4444;color:#fca5a5;">Stop Live</button>
+          <button id="refreshMediaBtn">Refresh Media</button>
+          <button id="purgeMediaBtn" class="del-btn">Purge All Recordings</button>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top: 8px;">
+        <div>
+          <div class="kpi-label">RTSP Video Chunks (No Audio)</div>
+          <video id="videoPlayer" class="video-player" controls preload="metadata"></video>
+          <div id="videoStatus" class="small-note" style="margin: 0 0 8px 0;">Select a chunk below to play raw video, or click <strong>Detect</strong> to replay it with live boxes.</div>
+          <div class="scroll-table" style="max-height: 200px;">
+            <table>
+              <thead>
+                <tr><th>Chunk</th><th>Time</th><th>Size</th><th></th></tr>
+              </thead>
+              <tbody id="videosBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div class="viewer-header">
+            <div class="kpi-label" id="viewerHeading" style="margin:0;">Latest Annotated Frame (Double-click for Fullscreen)</div>
+            <button id="fullscreenBtn" title="View detector full screen (Esc to exit)">&#x26F6; Fullscreen</button>
+          </div>
+          <div id="viewerStage" class="viewer-stage">
+            <img id="liveSnapImg" class="live-snap-img" style="display:none;" alt="Annotated detector view" />
+            <div class="fs-toolbar">
+              <div class="box-legend" style="margin:0;border:none;background:transparent;padding:0;">
+                <span><i class="swatch" style="background:#10b981"></i>Person</span>
+                <span><i class="swatch" style="background:#f59e0b"></i>Phone</span>
+                <span><i class="swatch" style="background:#38bdf8"></i>Cup / Bottle / Glass &amp; Head ROI</span>
+                <span><i class="swatch" style="background:#94a3b8"></i>Laptop / Book</span>
+                <span><i class="swatch" style="background:#ec4899;border-radius:50%"></i>Pose</span>
+                <span><i class="swatch" style="background:#d282b4"></i>Low-conf / Other</span>
+              </div>
+              <div class="controls">
+                <button id="fsMainBtn">4MP Live</button>
+                <button id="fsSubBtn">Fast Live</button>
+                <button id="fsStopBtn" style="border-color:#ef4444;color:#fca5a5;">Stop</button>
+                <button id="fsExitBtn">Exit Fullscreen</button>
+              </div>
+            </div>
+          </div>
+          <div id="liveSnapMeta" class="small-note" style="margin: 0 0 8px 0;">Click <strong>Live Detector (4MP)</strong> above to stream real-time boxes, or view latest 7s poll below.</div>
+          <div class="box-legend">
+            <span><i class="swatch" style="background:#10b981"></i>Person</span>
+            <span><i class="swatch" style="background:#f59e0b"></i>Phone</span>
+            <span><i class="swatch" style="background:#38bdf8"></i>Cup / Bottle / Glass &amp; Head ROI</span>
+            <span><i class="swatch" style="background:#94a3b8"></i>Laptop / Book</span>
+            <span><i class="swatch" style="background:#ec4899;border-radius:50%"></i>Pose Landmarks</span>
+            <span><i class="swatch" style="background:#d282b4"></i>Low-conf / Other YOLO class</span>
+          </div>
+          <div class="kpi-label">Recent Snapshots</div>
+          <div id="snapStrip" class="snap-strip" style="max-height: 200px;"></div>
+        </div>
+      </div>
+
+      <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
+        <div class="section-head" style="margin-bottom: 8px;">
+          <h2>Plug-and-Play VLM Tester (LM Studio / Ollama / OpenAI / Gemini / Claude)</h2>
+          <span class="small-note" style="margin:0;">Sends 1 RAM-only frame to test drink, posture &amp; activity JSON</span>
+        </div>
+        <div class="vlm-row">
+          <select id="vlmPreset">
+            <option value="lmstudio">LM Studio (Local :1234)</option>
+            <option value="ollama">Ollama (Local :11434)</option>
+            <option value="openai">OpenAI API</option>
+            <option value="gemini">Gemini API</option>
+            <option value="anthropic">Anthropic Claude API</option>
+          </select>
+          <input id="vlmUrlInput" type="text" placeholder="Base URL (e.g. http://127.0.0.1:1234/v1)" />
+          <input id="vlmModelInput" type="text" placeholder="Model (or 'auto')" />
+          <input id="vlmKeyInput" type="password" placeholder="API Key (blank for local)" />
+        </div>
+        <div class="vlm-row">
+          <input id="vlmGuideInput" type="text" placeholder="Optional drink container guide (e.g. white mug = coffee; blue bottle = water)" />
+          <button id="testVlmLiveBtn" class="active">Test VLM (Live Camera)</button>
+          <button id="testVlmSnapBtn">Test VLM (Latest Snapshot)</button>
+        </div>
+        <pre id="vlmResultBox" class="vlm-output">Spin up LM Studio local server (port 1234) with any vision model loaded and click "Test VLM (Live Camera)".</pre>
+      </div>
+    </section>
+  </div>
+
+  <div id="snapModal" class="modal" title="Click anywhere to close">
+    <img id="snapModalImg" alt="Annotated snapshot preview" />
+  </div>
+
+  <div id="tooltip" class="tooltip"></div>
+
+  <script>
+    const COLORS = {
+      working: "#10b981",
+      meeting: "#6366f1",
+      phone: "#f59e0b",
+      idle: "#64748b",
+      away: "#1e293b",
+    };
+
+    const state = {
+      date: localDateISO(new Date()),
+      tzOffsetMin: -new Date().getTimezoneOffset(),
+      fullDaySpan: false,
+      autoRefresh: true,
+      liveStreamActive: false,
+      liveBaseUrl: null,
+      liveLabel: null,
+      minConf: 0.25,
+      allClasses: true,
+      knownMeds: ["5mg pill", "100mg pill", "melatonin", "creatine 5g"],
+      debounceSec: 300,
+      lastTimeline: null,
+    };
+
+    function localDateISO(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function shiftDate(dateStr, deltaDays) {
+      const [y, m, d] = dateStr.split("-").map(Number);
+      const dt = new Date(y, m - 1, d + deltaDays);
+      return localDateISO(dt);
+    }
+
+    function fmtDuration(sec) {
+      if (!sec || sec <= 0) return "0m";
+      const totalMin = Math.round(sec / 60);
+      if (totalMin < 1) return `${Math.round(sec)}s`;
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+
+    function fmtTime(isoStr) {
+      const d = new Date(isoStr);
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function fmtTimeSec(isoStr) {
+      const d = new Date(isoStr);
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    function showTooltip(ev, html) {
+      const tip = document.getElementById("tooltip");
+      tip.innerHTML = html;
+      tip.style.display = "block";
+      const pad = 14;
+      let left = ev.clientX + pad;
+      let top = ev.clientY + pad;
+      if (left + 290 > window.innerWidth) left = ev.clientX - 290 - pad;
+      if (top + 130 > window.innerHeight) top = ev.clientY - 120;
+      tip.style.left = `${Math.max(8, left)}px`;
+      tip.style.top = `${Math.max(8, top)}px`;
+    }
+
+    function hideTooltip() {
+      document.getElementById("tooltip").style.display = "none";
+    }
+
+    async function fetchStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        state.knownMeds = data.known_meds || state.knownMeds;
+        state.debounceSec = data.event_debounce_seconds ?? 300;
+        document.getElementById("debounceInfo").textContent = `Debounce: ${state.debounceSec}s`;
+
+        const badge = document.getElementById("pollerBadge");
+        const privBadge = document.getElementById("privacyBadge");
+        const p = data.poller || {};
+        const rec = data.recorder || {};
+
+        if (data.ram_only === false) {
+          privBadge.className = "badge warn";
+          const recState = rec.recording_enabled ? (rec.running ? "RTSP ON" : "RTSP WAIT") : "SNAPS";
+          privBadge.innerHTML = `<span class="dot"></span>TUNING MODE &middot; ${recState} &middot; ${rec.total_mb ?? 0} MB (${rec.retention_days ?? 7}d prune)`;
+          privBadge.title = rec.last_error || "Tuning recordings enabled in .env";
+        } else {
+          privBadge.className = "badge";
+          privBadge.innerHTML = `<span class="dot"></span>RAM-ONLY &middot; 0 FRAMES ON DISK`;
+          privBadge.title = "Strict RAM-only mode";
+        }
+
+        if (data.vlm) {
+          const urlEl = document.getElementById("vlmUrlInput");
+          const modelEl = document.getElementById("vlmModelInput");
+          if (urlEl && !urlEl.dataset.edited && data.vlm.base_url) urlEl.value = data.vlm.base_url;
+          if (modelEl && !modelEl.dataset.edited && data.vlm.model) modelEl.value = data.vlm.model;
+        }
+
+        if (p.last_error) {
+          badge.className = "badge warn";
+          badge.innerHTML = `<span class="dot"></span>Poll error (${p.consecutive_errors})`;
+          badge.title = p.last_error;
+        } else if (p.running) {
+          const obs = p.last_observation;
+          const act = obs ? obs.activity.toUpperCase() : "STARTING";
+          const ms = obs && obs.inference_ms != null ? ` · ${obs.inference_ms}ms` : "";
+          badge.className = "badge live";
+          badge.innerHTML = `<span class="dot"></span>${p.mode.toUpperCase()}: ${act}${ms}`;
+          badge.title = obs ? `Last poll: ${fmtTimeSec(obs.ts)}` : "Poller active";
+        } else {
+          badge.className = "badge warn";
+          badge.innerHTML = `<span class="dot"></span>Poller stopped (dashboard only)`;
+        }
+      } catch (e) {
+        const badge = document.getElementById("pollerBadge");
+        badge.className = "badge warn";
+        badge.innerHTML = `<span class="dot"></span>Offline`;
+      }
+    }
+
+    async function fetchTimeline() {
+      const url = `/api/timeline?date=${encodeURIComponent(state.date)}&tz_offset=${state.tzOffsetMin}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      state.lastTimeline = data;
+      renderDashboard(data);
+    }
+
+    function renderDashboard(data) {
+      const s = data.summary || {};
+      const actSec = s.activity_seconds || {};
+      document.getElementById("kpiWorking").textContent = fmtDuration(actSec.working || 0);
+      document.getElementById("kpiFocusPct").textContent =
+        s.focus_pct != null ? `${s.focus_pct}% productive while at desk` : "No desk samples yet";
+
+      document.getElementById("kpiMeeting").textContent = fmtDuration(actSec.meeting || 0);
+      document.getElementById("kpiTalkingHits").textContent = `${s.talking_hits || 0} talking samples`;
+
+      document.getElementById("kpiPhone").textContent = fmtDuration(actSec.phone || 0);
+      document.getElementById("kpiPhoneHits").textContent = `${s.phone_hits || 0} phone sightings`;
+
+      document.getElementById("kpiPosture").textContent =
+        s.avg_posture_score != null ? `${s.avg_posture_score}` : "--";
+      document.getElementById("kpiPostureSub").textContent =
+        s.avg_posture_score == null
+          ? "0-100 upright score"
+          : s.avg_posture_score >= 78
+            ? "Solid posture"
+            : s.avg_posture_score >= 60
+              ? "Mild slouching"
+              : "Check ergonomics";
+
+      document.getElementById("kpiCup").textContent = `${s.drinking_hits || 0} sips`;
+      document.getElementById("kpiAwaySub").textContent =
+        `Near desk: ${s.cup_hits || 0} · Away: ${fmtDuration(actSec.away || 0)}`;
+
+      const events = data.events || [];
+      const takenSet = new Set(events.map(e => e.name.toLowerCase()));
+      const knownTaken = state.knownMeds.filter(m => takenSet.has(m.toLowerCase())).length;
+      document.getElementById("kpiMeds").textContent = `${events.length}`;
+      document.getElementById("kpiMedsSub").textContent =
+        `${knownTaken} / ${state.knownMeds.length} daily items logged`;
+
+      document.getElementById("obsCountNote").textContent =
+        `${s.total_observations || 0} polls · ${fmtDuration(s.tracked_seconds || 0)} tracked`;
+
+      renderTimeline(data);
+      renderPostureChart(data);
+      renderMeds(events, takenSet);
+      renderSegments(data.segments || []);
+    }
+
+    function getSpanBounds(data) {
+      const dayStart = new Date(data.range_utc.start).getTime();
+      const dayEnd = new Date(data.range_utc.end).getTime();
+      if (state.fullDaySpan) return [dayStart, dayEnd];
+
+      const times = [];
+      for (const seg of data.segments || []) {
+        times.push(new Date(seg.start_ts).getTime(), new Date(seg.end_ts).getTime());
+      }
+      for (const ev of data.events || []) {
+        times.push(new Date(ev.ts).getTime());
+      }
+      if (!times.length) return [dayStart, dayEnd];
+
+      const padMs = 20 * 60 * 1000;
+      const minT = Math.max(dayStart, Math.min(...times) - padMs);
+      const maxT = Math.min(dayEnd, Math.max(...times) + padMs);
+      if (maxT - minT < 30 * 60 * 1000) {
+        return [minT, Math.min(dayEnd, minT + 30 * 60 * 1000)];
+      }
+      return [minT, maxT];
+    }
+
+    function renderTimeline(data) {
+      const track = document.getElementById("timelineTrack");
+      const pinsLayer = document.getElementById("medPinsLayer");
+      const axis = document.getElementById("axisLabels");
+      const emptyEl = document.getElementById("timelineEmpty");
+      const wrap = document.getElementById("timelineWrap");
+
+      track.innerHTML = "";
+      pinsLayer.innerHTML = "";
+      axis.innerHTML = "";
+
+      const segs = data.segments || [];
+      const events = data.events || [];
+      if (!segs.length && !events.length) {
+        wrap.style.display = "none";
+        emptyEl.style.display = "block";
+        return;
+      }
+      wrap.style.display = "block";
+      emptyEl.style.display = "none";
+
+      const [minT, maxT] = getSpanBounds(data);
+      const span = Math.max(1, maxT - minT);
+
+      for (const seg of segs) {
+        const sT = new Date(seg.start_ts).getTime();
+        const eT = new Date(seg.end_ts).getTime();
+        const leftPct = Math.max(0, ((sT - minT) / span) * 100);
+        const widthPct = Math.max(0.25, ((eT - sT) / span) * 100);
+
+        const el = document.createElement("div");
+        el.className = "timeline-seg";
+        el.style.left = `${leftPct}%`;
+        el.style.width = `${Math.min(100 - leftPct, widthPct)}%`;
+        el.style.background = COLORS[seg.activity] || "#475569";
+
+        const postureTxt = seg.avg_posture_score != null ? `Posture: ${seg.avg_posture_score}` : "Posture: --";
+        const vlmTxt = seg.vlm_summaries && seg.vlm_summaries.length
+          ? `<br><span style="color:#7dd3fc">${escapeHtml(seg.vlm_summaries[0])}</span>`
+          : "";
+        const tipHtml = `<strong>${seg.activity.toUpperCase()}</strong> (${fmtDuration(seg.duration_seconds)})<br>` +
+          `${fmtTime(seg.start_ts)} – ${fmtTime(seg.end_ts)}<br>` +
+          `${postureTxt} · Phone: ${seg.phone_hits} · Cup: ${seg.cup_hits}${vlmTxt}`;
+
+        el.addEventListener("mousemove", e => showTooltip(e, tipHtml));
+        el.addEventListener("mouseleave", hideTooltip);
+        track.appendChild(el);
+      }
+
+      for (const ev of events) {
+        const t = new Date(ev.ts).getTime();
+        const leftPct = ((t - minT) / span) * 100;
+        if (leftPct < 0 || leftPct > 100) continue;
+        const pin = document.createElement("div");
+        pin.className = "med-pin";
+        pin.style.left = `${leftPct}%`;
+        pin.innerHTML = `<div class="med-pin-dot"></div><div class="med-pin-stem"></div>`;
+        const tipHtml = `<strong>${escapeHtml(ev.name)}</strong> (${escapeHtml(ev.category)})<br>` +
+          `${fmtTimeSec(ev.ts)} · source: ${escapeHtml(ev.source)}` +
+          (ev.notes ? `<br>${escapeHtml(ev.notes)}` : "");
+        pin.addEventListener("mousemove", e => showTooltip(e, tipHtml));
+        pin.addEventListener("mouseleave", hideTooltip);
+        pinsLayer.appendChild(pin);
+      }
+
+      const ticks = 6;
+      for (let i = 0; i <= ticks; i++) {
+        const frac = i / ticks;
+        const t = new Date(minT + span * frac);
+        const lbl = document.createElement("span");
+        lbl.className = "axis-tick";
+        lbl.style.left = `${frac * 100}%`;
+        lbl.textContent = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        axis.appendChild(lbl);
+      }
+    }
+
+    function renderPostureChart(data) {
+      const svg = document.getElementById("postureChart");
+      const emptyEl = document.getElementById("postureEmpty");
+      const pts = data.posture_series || [];
+      svg.innerHTML = "";
+      if (!pts.length) {
+        svg.style.display = "none";
+        emptyEl.style.display = "block";
+        return;
+      }
+      svg.style.display = "block";
+      emptyEl.style.display = "none";
+
+      const [minT, maxT] = getSpanBounds(data);
+      const span = Math.max(1, maxT - minT);
+      const W = 1000, H = 170, padY = 14;
+
+      // Grid lines at 25, 50, 75, 100
+      for (const val of [25, 50, 75, 100]) {
+        const y = H - padY - (val / 100) * (H - padY * 2);
+        svg.insertAdjacentHTML(
+          "beforeend",
+          `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#1e293b" stroke-width="1" />` +
+          `<text x="6" y="${y - 3}" fill="#64748b" font-size="11">${val}</text>`
+        );
+      }
+
+      // Downsample if very dense
+      const step = Math.max(1, Math.floor(pts.length / 240));
+      const coords = [];
+      for (let i = 0; i < pts.length; i += step) {
+        const p = pts[i];
+        const x = ((new Date(p.ts).getTime() - minT) / span) * W;
+        const y = H - padY - (Math.max(0, Math.min(100, p.posture_score)) / 100) * (H - padY * 2);
+        coords.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+      svg.insertAdjacentHTML(
+        "beforeend",
+        `<polyline fill="none" stroke="#38bdf8" stroke-width="2.2" points="${coords.join(" ")}" />`
+      );
+    }
+
+    function renderMeds(events, takenSet) {
+      const pills = document.getElementById("medPills");
+      pills.innerHTML = "";
+      for (const med of state.knownMeds) {
+        const taken = takenSet.has(med.toLowerCase());
+        const btn = document.createElement("button");
+        btn.className = "med-btn" + (taken ? " taken" : "");
+        btn.innerHTML = `${taken ? "&#10003;" : "+"} ${escapeHtml(med)}`;
+        btn.title = "Log tap (respects duplicate-tap debounce)";
+        btn.addEventListener("click", () => logMedTap(med));
+        pills.appendChild(btn);
+      }
+
+      const tbody = document.getElementById("eventsBody");
+      if (!events.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty">No med/supplement taps logged on this date.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = events
+        .slice()
+        .reverse()
+        .map(ev => `
+          <tr>
+            <td>${fmtTime(ev.ts)}</td>
+            <td><span class="tag tag-med">${escapeHtml(ev.name)}</span></td>
+            <td>${escapeHtml(ev.source)}</td>
+            <td style="color:var(--muted)">${escapeHtml(ev.notes || "")}</td>
+            <td><button class="del-btn" data-id="${ev.id}">Remove</button></td>
+          </tr>
+        `)
+        .join("");
+
+      tbody.querySelectorAll(".del-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-id");
+          await fetch(`/api/events/${id}`, { method: "DELETE" });
+          fetchTimeline();
+        });
+      });
+    }
+
+    function renderSegments(segments) {
+      const tbody = document.getElementById("segmentsBody");
+      if (!segments.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty">No activity segments yet.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = segments
+        .slice()
+        .reverse()
+        .map(seg => {
+          const details = [];
+          if (seg.phone_hits) details.push(`phone:${seg.phone_hits}`);
+          if (seg.cup_hits) details.push(`cup:${seg.cup_hits}`);
+          if (seg.vlm_summaries && seg.vlm_summaries.length) details.push(seg.vlm_summaries[0]);
+          return `
+            <tr>
+              <td style="white-space:nowrap">${fmtTime(seg.start_ts)}–${fmtTime(seg.end_ts)}</td>
+              <td><span class="tag tag-${seg.activity}">${seg.activity}</span></td>
+              <td>${fmtDuration(seg.duration_seconds)}</td>
+              <td>${seg.avg_posture_score != null ? seg.avg_posture_score : "--"}</td>
+              <td style="color:var(--muted)">${escapeHtml(details.join(" · "))}</td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    async function logMedTap(name) {
+      const toast = document.getElementById("tapToast");
+      try {
+        const res = await fetch("/event", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, source: "dashboard" }),
+        });
+        const data = await res.json();
+        if (data.duplicate) {
+          toast.style.color = "#fcd34d";
+          toast.textContent = `Debounced "${name}" — already logged ${data.seconds_since_last}s ago (window: ${data.debounce_seconds}s).`;
+        } else {
+          toast.style.color = "#6ee7b7";
+          toast.textContent = `Recorded "${name}" at ${fmtTimeSec(data.event.ts)}.`;
+          fetchTimeline();
+        }
+      } catch (e) {
+        toast.style.color = "#fca5a5";
+        toast.textContent = "Failed to log event.";
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    // Wire up controls
+    const datePicker = document.getElementById("datePicker");
+    datePicker.value = state.date;
+    datePicker.addEventListener("change", () => {
+      if (datePicker.value) {
+        state.date = datePicker.value;
+        fetchTimeline();
+      }
+    });
+    document.getElementById("prevDayBtn").addEventListener("click", () => {
+      state.date = shiftDate(state.date, -1);
+      datePicker.value = state.date;
+      fetchTimeline();
+    });
+    document.getElementById("nextDayBtn").addEventListener("click", () => {
+      state.date = shiftDate(state.date, 1);
+      datePicker.value = state.date;
+      fetchTimeline();
+    });
+    document.getElementById("todayBtn").addEventListener("click", () => {
+      state.date = localDateISO(new Date());
+      datePicker.value = state.date;
+      fetchTimeline();
+    });
+    document.getElementById("spanToggleBtn").addEventListener("click", ev => {
+      state.fullDaySpan = !state.fullDaySpan;
+      ev.target.textContent = state.fullDaySpan ? "Span: Full 24h" : "Span: Active";
+      if (state.lastTimeline) renderDashboard(state.lastTimeline);
+    });
+    document.getElementById("autoRefreshBtn").addEventListener("click", ev => {
+      state.autoRefresh = !state.autoRefresh;
+      ev.target.textContent = state.autoRefresh ? "Auto: ON" : "Auto: OFF";
+      ev.target.classList.toggle("active", state.autoRefresh);
+    });
+    document.getElementById("exportCsvBtn").addEventListener("click", () => {
+      window.location.href = `/api/export?date=${encodeURIComponent(state.date)}&tz_offset=${state.tzOffsetMin}&format=csv`;
+    });
+
+    function buildFilteredLiveUrl(baseUrl) {
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      return `${baseUrl}${sep}min_conf=${state.minConf}&all_classes=${state.allClasses ? 1 : 0}&t=${Date.now()}`;
+    }
+
+    function startLiveDetector(baseUrl, label) {
+      state.liveStreamActive = true;
+      state.liveBaseUrl = baseUrl;
+      state.liveLabel = label;
+      const img = document.getElementById("liveSnapImg");
+      const meta = document.getElementById("liveSnapMeta");
+      const heading = document.getElementById("viewerHeading");
+      const stopBtn = document.getElementById("stopLiveBtn");
+      const pct = Math.round(state.minConf * 100);
+      const clsTxt = state.allClasses ? "All classes" : "Tracked only";
+      heading.textContent = `LIVE DETECTOR STREAM (${label})`;
+      meta.style.color = "#6ee7b7";
+      meta.textContent = `Streaming live boxes (${label} · conf >= ${pct}% · ${clsTxt}) in RAM — 0 frames saved to disk.`;
+      stopBtn.style.display = "inline-block";
+      document.getElementById("liveMainBtn").classList.toggle("active", label === "4MP RTSP");
+      document.getElementById("liveSubBtn").classList.toggle("active", label === "FAST SUB-STREAM");
+      img.style.display = "block";
+      img.src = buildFilteredLiveUrl(baseUrl);
+      img.onclick = null;
+    }
+
+    function stopLiveDetector() {
+      state.liveStreamActive = false;
+      state.liveBaseUrl = null;
+      state.liveLabel = null;
+      const img = document.getElementById("liveSnapImg");
+      const meta = document.getElementById("liveSnapMeta");
+      const heading = document.getElementById("viewerHeading");
+      const stopBtn = document.getElementById("stopLiveBtn");
+      // Setting src to empty immediately closes the MJPEG HTTP connection and frees backend CPU
+      img.removeAttribute("src");
+      img.style.display = "none";
+      stopBtn.style.display = "none";
+      document.getElementById("liveMainBtn").classList.remove("active");
+      document.getElementById("liveSubBtn").classList.remove("active");
+      heading.textContent = "Latest Annotated Frame (Click to Zoom)";
+      meta.style.color = "var(--muted)";
+      meta.textContent = "Live stream stopped.";
+      fetchRecordings();
+    }
+
+    async function fetchRecordings() {
+      try {
+        const res = await fetch("/api/recordings?video_limit=25&snapshot_limit=24");
+        const data = await res.json();
+        const capTxt = data.max_gb > 0 ? ` / ${data.max_gb} GB cap` : "";
+        const snapCapTxt = data.snapshot_max_count > 0 ? `/${data.snapshot_max_count}` : "";
+        document.getElementById("storageSummary").textContent =
+          `${data.total_mb} MB${capTxt} · ${data.video_count} clips (${data.segment_seconds}s) · ${data.snapshot_count}${snapCapTxt} frames · ${data.retention_days}d prune`;
+
+        const vBody = document.getElementById("videosBody");
+        const videos = data.videos || [];
+        if (!videos.length) {
+          vBody.innerHTML = `<tr><td colspan="4" class="empty">No MP4 chunks recorded yet.</td></tr>`;
+        } else {
+          vBody.innerHTML = videos.map(v => `
+            <tr>
+              <td style="font-size:0.76rem">${escapeHtml(v.name)} ${v.active ? '<span class="tag tag-working">LIVE</span>' : ''}</td>
+              <td style="white-space:nowrap">${fmtTime(v.mtime_ts)}</td>
+              <td>${v.size_mb} MB</td>
+              <td style="white-space:nowrap">
+                <button class="play-vid-btn" data-url="${escapeHtml(v.url)}" data-name="${escapeHtml(v.name)}">Play</button>
+                <button class="detect-vid-btn" data-rel="${escapeHtml(v.rel_path)}" data-name="${escapeHtml(v.name)}" title="Replay this clip through live YOLO+MediaPipe boxes">Detect</button>
+              </td>
+            </tr>
+          `).join("");
+          vBody.querySelectorAll(".play-vid-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+              const player = document.getElementById("videoPlayer");
+              const statusEl = document.getElementById("videoStatus");
+              const url = btn.getAttribute("data-url");
+              const name = btn.getAttribute("data-name");
+              statusEl.style.color = "var(--accent)";
+              statusEl.textContent = `Loading ${name}...`;
+              player.onerror = () => {
+                statusEl.style.color = "#fcd34d";
+                statusEl.textContent = `Cannot play ${name} in browser (may be an unfinalized legacy chunk or HEVC codec). Try a newer chunk or click Detect.`;
+              };
+              player.onloadedmetadata = () => {
+                statusEl.style.color = "var(--muted)";
+                const dur = Number.isFinite(player.duration) ? ` (${fmtDuration(player.duration)})` : "";
+                statusEl.textContent = `Playing ${name}${dur}`;
+              };
+              player.src = `${url}?t=${Date.now()}`;
+              player.load();
+              player.play().catch(() => {});
+            });
+          });
+          vBody.querySelectorAll(".detect-vid-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+              const rel = btn.getAttribute("data-rel");
+              const name = btn.getAttribute("data-name");
+              startLiveDetector(`/api/live.mjpeg?clip=${encodeURIComponent(rel)}&fps=5`, `CLIP: ${name}`);
+            });
+          });
+        }
+
+        const strip = document.getElementById("snapStrip");
+        const liveImg = document.getElementById("liveSnapImg");
+        const liveMeta = document.getElementById("liveSnapMeta");
+        const snaps = data.snapshots || [];
+        if (!snaps.length) {
+          if (!state.liveStreamActive) {
+            liveImg.style.display = "none";
+            liveMeta.textContent = "Click Live Detector above to stream real-time boxes, or wait for debug snapshots.";
+          }
+          strip.innerHTML = `<div class="empty" style="grid-column:1/-1">No annotated snapshots saved yet.</div>`;
+        } else {
+          if (!state.liveStreamActive) {
+            const latest = snaps[0];
+            liveImg.src = latest.url;
+            liveImg.style.display = "block";
+            liveImg.onclick = () => {
+              const modal = document.getElementById("snapModal");
+              document.getElementById("snapModalImg").src = latest.url;
+              modal.classList.add("open");
+            };
+            liveMeta.style.color = "var(--muted)";
+            liveMeta.textContent = `Latest 7s poll: ${fmtTimeSec(latest.mtime_ts)} · ${latest.name} (${latest.size_kb} KB)`;
+          }
+          strip.innerHTML = snaps.map(s => `
+            <div class="snap-card" data-url="${escapeHtml(s.url)}">
+              <img src="${escapeHtml(s.url)}" loading="lazy" alt="${escapeHtml(s.name)}" />
+              <div class="snap-meta">${fmtTimeSec(s.mtime_ts)} &middot; ${escapeHtml(s.name)}</div>
+            </div>
+          `).join("");
+          strip.querySelectorAll(".snap-card").forEach(card => {
+            card.addEventListener("click", () => {
+              const modal = document.getElementById("snapModal");
+              document.getElementById("snapModalImg").src = card.getAttribute("data-url");
+              modal.classList.add("open");
+            });
+          });
+        }
+      } catch (e) {
+        // Ignore transient fetch errors
+      }
+    }
+
+    function toggleViewerFullscreen() {
+      const stage = document.getElementById("viewerStage");
+      if (document.fullscreenElement === stage) {
+        document.exitFullscreen().catch(() => {});
+      } else if (stage.requestFullscreen) {
+        stage.requestFullscreen().catch(() => {});
+      }
+    }
+
+    document.getElementById("fullscreenBtn").addEventListener("click", toggleViewerFullscreen);
+    document.getElementById("fsExitBtn").addEventListener("click", () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    });
+    document.getElementById("fsMainBtn").addEventListener("click", () => {
+      startLiveDetector("/api/live.mjpeg?stream=main&fps=5", "4MP RTSP");
+    });
+    document.getElementById("fsSubBtn").addEventListener("click", () => {
+      startLiveDetector("/api/live.mjpeg?stream=sub&fps=8", "FAST SUB-STREAM");
+    });
+    document.getElementById("fsStopBtn").addEventListener("click", stopLiveDetector);
+    document.getElementById("liveSnapImg").addEventListener("dblclick", toggleViewerFullscreen);
+
+    document.getElementById("minConfSelect").addEventListener("change", ev => {
+      state.minConf = parseFloat(ev.target.value) || 0.25;
+      if (state.liveStreamActive && state.liveBaseUrl) {
+        startLiveDetector(state.liveBaseUrl, state.liveLabel);
+      }
+    });
+    document.getElementById("classFilterBtn").addEventListener("click", ev => {
+      state.allClasses = !state.allClasses;
+      ev.target.textContent = state.allClasses ? "Classes: All" : "Classes: Tracked";
+      ev.target.classList.toggle("active", !state.allClasses);
+      if (state.liveStreamActive && state.liveBaseUrl) {
+        startLiveDetector(state.liveBaseUrl, state.liveLabel);
+      }
+    });
+
+    const VLM_PRESETS = {
+      lmstudio: { provider: "openai_compat", url: "http://127.0.0.1:1234/v1", model: "auto" },
+      ollama: { provider: "openai_compat", url: "http://127.0.0.1:11434/v1", model: "qwen2.5vl:7b" },
+      openai: { provider: "openai_compat", url: "https://api.openai.com/v1", model: "gpt-4.1-mini" },
+      gemini: { provider: "openai_compat", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
+      anthropic: { provider: "anthropic", url: "https://api.anthropic.com/v1", model: "claude-haiku-4-5" },
+    };
+
+    document.getElementById("vlmUrlInput").addEventListener("input", ev => { ev.target.dataset.edited = "1"; });
+    document.getElementById("vlmModelInput").addEventListener("input", ev => { ev.target.dataset.edited = "1"; });
+    document.getElementById("vlmPreset").addEventListener("change", ev => {
+      const p = VLM_PRESETS[ev.target.value];
+      if (!p) return;
+      const urlEl = document.getElementById("vlmUrlInput");
+      const modelEl = document.getElementById("vlmModelInput");
+      urlEl.value = p.url;
+      modelEl.value = p.model;
+      urlEl.dataset.edited = "1";
+      modelEl.dataset.edited = "1";
+    });
+
+    async function runVlmTest(sourceMode) {
+      const outBox = document.getElementById("vlmResultBox");
+      const presetKey = document.getElementById("vlmPreset").value;
+      const preset = VLM_PRESETS[presetKey] || VLM_PRESETS.lmstudio;
+      const payload = {
+        source: sourceMode,
+        provider: preset.provider,
+        base_url: document.getElementById("vlmUrlInput").value.trim(),
+        model: document.getElementById("vlmModelInput").value.trim(),
+        api_key: document.getElementById("vlmKeyInput").value.trim(),
+        drink_guide: document.getElementById("vlmGuideInput").value.trim(),
+      };
+      outBox.style.color = "#7dd3fc";
+      outBox.textContent = `Sending ${sourceMode === "live" ? "live camera frame" : "latest snapshot"} to ${payload.base_url || "configured VLM"}...`;
+      try {
+        const res = await fetch("/api/vlm/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          outBox.style.color = "#fca5a5";
+          outBox.textContent = JSON.stringify(data, null, 2);
+          return;
+        }
+        outBox.style.color = "#6ee7b7";
+        outBox.textContent =
+          `OK (${data.latency_ms} ms) · ${data.provider} · ${data.model} · source=${data.source}\n` +
+          JSON.stringify(data.result, null, 2);
+      } catch (err) {
+        outBox.style.color = "#fca5a5";
+        outBox.textContent = `Request failed: ${err}`;
+      }
+    }
+
+    document.getElementById("testVlmLiveBtn").addEventListener("click", () => runVlmTest("live"));
+    document.getElementById("testVlmSnapBtn").addEventListener("click", () => runVlmTest("latest_snapshot"));
+
+    document.getElementById("liveMainBtn").addEventListener("click", () => {
+      startLiveDetector("/api/live.mjpeg?stream=main&fps=5", "4MP RTSP");
+    });
+    document.getElementById("liveSubBtn").addEventListener("click", () => {
+      startLiveDetector("/api/live.mjpeg?stream=sub&fps=8", "FAST SUB-STREAM");
+    });
+    document.getElementById("stopLiveBtn").addEventListener("click", stopLiveDetector);
+    window.addEventListener("beforeunload", () => {
+      if (state.liveStreamActive) stopLiveDetector();
+    });
+
+    document.getElementById("snapModal").addEventListener("click", () => {
+      document.getElementById("snapModal").classList.remove("open");
+    });
+    document.getElementById("refreshMediaBtn").addEventListener("click", fetchRecordings);
+    document.getElementById("purgeMediaBtn").addEventListener("click", async () => {
+      if (!confirm("Delete ALL stored tuning video clips and annotated snapshots on disk?")) return;
+      await fetch("/api/recordings/purge", { method: "POST" });
+      document.getElementById("videoPlayer").removeAttribute("src");
+      await Promise.all([fetchStatus(), fetchRecordings()]);
+    });
+
+    async function refreshAll() {
+      await Promise.all([fetchStatus(), fetchTimeline(), fetchRecordings()]);
+    }
+
+    refreshAll();
+    setInterval(() => {
+      if (state.autoRefresh) refreshAll();
+    }, 10000);
+  </script>
+</body>
+</html>

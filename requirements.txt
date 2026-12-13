@@ -1,0 +1,5 @@
+-r requirements-core.txt
+
+# Local CV (CPU on Ryzen 5 5600G runs ~50-150ms/frame; optional ONNX Runtime DirectML)
+ultralytics>=8.3.0
+mediapipe>=0.10.11,<0.10.20
