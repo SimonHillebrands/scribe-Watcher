@@ -71,16 +71,45 @@ class TestSinkPusher(unittest.TestCase):
         row = self.db.get_observations_after_id(0)[0]
         out = serialize_observation(row)
 
+        # Envelope: identity and provenance only; everything measured is in metrics.
+        self.assertEqual(set(out), {"ts_ms", "source", "analyzer", "metrics"})
         self.assertEqual(out["ts_ms"], int(BASE_TS.timestamp() * 1000))
         self.assertGreater(out["ts_ms"], int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp() * 1000))
         self.assertEqual(out["source"], "desk_cam")
-        self.assertEqual(out["posture_score"], 73.2)  # raw wins over the smoothed column
-        self.assertEqual(out["drink_type"], "coffee")
-        self.assertEqual(out["person_count"], 1)
-        self.assertEqual(out["extras"], {"talking_proxy": True})
         self.assertTrue(out["analyzer"].startswith("cv scribewatcher-"))
         self.assertLessEqual(len(out["analyzer"]), 80)
-        self.assertNotIn("activity", out)  # verdicts stay local; the sink derives
+
+        m = out["metrics"]
+        self.assertEqual(m["posture_score"], 73.2)  # raw wins over the smoothed column
+        self.assertEqual(m["drink_type"], "coffee")
+        self.assertEqual(m["person_count"], 1)
+        self.assertIs(m["talking_proxy"], True)
+        self.assertNotIn("activity", m)  # verdicts stay local; the sink derives
+        # Metrics obey the sink's generic constraint: no nulls, token-safe strings.
+        self.assertTrue(all(v is not None for v in m.values()))
+        for k, v in m.items():
+            self.assertRegex(k, r"^[a-z][a-z0-9_]{0,39}$")
+            if isinstance(v, str):
+                self.assertRegex(v, r"^[a-z0-9_]{1,40}$")
+
+    def test_untaken_measurements_are_absent_keys(self) -> None:
+        _insert_obs(
+            self.db,
+            1,
+            presence=False,
+            activity="away",
+            confidence=0.0,
+            posture_score=None,
+            slouch_angle=None,
+            head_yaw=None,
+            head_pitch=None,
+            person_count=0,
+        )
+        m = serialize_observation(self.db.get_observations_after_id(0)[0])["metrics"]
+        self.assertNotIn("posture_score", m)
+        self.assertNotIn("slouch_angle", m)
+        self.assertNotIn("drink_type", m)
+        self.assertEqual(m["person_count"], 0)
 
     def test_source_forced_into_sink_pattern(self) -> None:
         # The sink refuses the whole batch on ^[a-z][a-z0-9_]{0,39}$ violations (PI-445),

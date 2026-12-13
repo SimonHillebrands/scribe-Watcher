@@ -56,7 +56,9 @@ def _clean_source(raw: Any) -> str:
 
 
 def serialize_observation(row: dict[str, Any], *, analyzer_suffix: str = "") -> dict[str, Any]:
-    """Map a stored observation row onto the PI-445 camera_observations contract."""
+    """Map a stored observation row onto the PI-445 contract: an envelope (ts_ms, source,
+    analyzer) plus one flat metrics object in which every measurement sits at the same
+    level. A measurement not taken is an absent key, never null."""
     meta = row.get("meta") or {}
     vlm = row.get("vlm") or {}
 
@@ -70,35 +72,38 @@ def serialize_observation(row: dict[str, Any], *, analyzer_suffix: str = "") -> 
 
     analyzer = f"{row.get('analyzer') or 'unknown'} scribewatcher-{__version__}{analyzer_suffix}"
 
-    extras: dict[str, Any] = {}
-    if row.get("talking_proxy"):
-        extras["talking_proxy"] = True
-
     person_count = row.get("person_count")
     try:
         person_count = max(0, min(10, int(person_count)))
     except (TypeError, ValueError):
         person_count = 0
 
-    out: dict[str, Any] = {
-        "ts_ms": int(parse_utc_iso(row["ts"]).timestamp() * 1000),
-        "source": _clean_source(row.get("source")),
-        "analyzer": analyzer[:80],
+    metrics: dict[str, Any] = {
         "person_count": person_count,
-        "presence_confidence": _clamp(row.get("confidence"), 0.0, 1.0),
-        "posture_score": _clamp(posture_raw, 0.0, 100.0),
-        "slouch_angle": _clamp(row.get("slouch_angle"), 0.0, 90.0),
-        "head_yaw": _clamp(row.get("head_yaw"), -90.0, 90.0),
-        "head_pitch": _clamp(row.get("head_pitch"), -90.0, 90.0),
-        "mouth_open_ratio": _clamp(row.get("mouth_open_ratio"), 0.0, 2.0),
         "phone_detected": bool(row.get("phone_detected")),
         "cup_detected": bool(row.get("cup_detected")),
         "drinking_detected": bool(row.get("drinking_detected")),
-        "drink_type": drink_type,
-        "inference_ms": _clamp(row.get("inference_ms"), 0.0, 1e9),
-        "extras": extras or None,
+        "talking_proxy": bool(row.get("talking_proxy")),
     }
-    return out
+    for key, value in (
+        ("presence_confidence", _clamp(row.get("confidence"), 0.0, 1.0)),
+        ("posture_score", _clamp(posture_raw, 0.0, 100.0)),
+        ("slouch_angle", _clamp(row.get("slouch_angle"), 0.0, 90.0)),
+        ("head_yaw", _clamp(row.get("head_yaw"), -90.0, 90.0)),
+        ("head_pitch", _clamp(row.get("head_pitch"), -90.0, 90.0)),
+        ("mouth_open_ratio", _clamp(row.get("mouth_open_ratio"), 0.0, 2.0)),
+        ("inference_ms", _clamp(row.get("inference_ms"), 0.0, 1e9)),
+        ("drink_type", drink_type),
+    ):
+        if value is not None:
+            metrics[key] = value
+
+    return {
+        "ts_ms": int(parse_utc_iso(row["ts"]).timestamp() * 1000),
+        "source": _clean_source(row.get("source")),
+        "analyzer": analyzer[:80],
+        "metrics": metrics,
+    }
 
 
 def _accepts_array(response: httpx.Response) -> bool:
