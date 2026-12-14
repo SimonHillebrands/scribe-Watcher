@@ -14,7 +14,7 @@ import httpx
 from scribewatcher.analyzers import FrameAnalyzer, ObservationResult, build_analyzer
 from scribewatcher.analyzers.cv import classify_activity, stamp_debug_hud
 from scribewatcher.analyzers.vlm import VLMAnalyzer
-from scribewatcher.camera import decode_jpeg_in_ram, fetch_snapshot_bytes
+from scribewatcher.camera import SnapshotError, decode_jpeg_in_ram, fetch_snapshot_bytes
 from scribewatcher.config import Settings, redact_url
 from scribewatcher.db import Database, to_utc_iso, utc_now
 from scribewatcher.recorder import save_debug_snapshot
@@ -40,6 +40,8 @@ class TrackerPoller:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._http: httpx.Client | None = None
+        self._rtsp_grabber: Any = None
+        self._rtsp_seq: int = 0
 
         self._talking_window: deque[bool] = deque(maxlen=max(1, settings.talking_window_size))
         self._posture_window: deque[float] = deque(maxlen=3)
@@ -52,6 +54,7 @@ class TrackerPoller:
             "running": False,
             "mode": settings.analyzer_mode,
             "source": settings.source_name,
+            "frame_source": settings.poll_source,
             "poll_interval_seconds": settings.poll_interval_seconds,
             "vlm_enabled": settings.vlm_enabled,
             "polls_completed": 0,
@@ -90,6 +93,12 @@ class TrackerPoller:
         if self._http is not None:
             self._http.close()
             self._http = None
+        if self._rtsp_grabber is not None:
+            try:
+                self._rtsp_grabber.stop()
+            except Exception:
+                pass
+            self._rtsp_grabber = None
         if self._analyzer is not None:
             try:
                 self._analyzer.close()
@@ -113,6 +122,41 @@ class TrackerPoller:
         if self._http is None and self.settings.analyzer_mode != "mock":
             self._http = httpx.Client(timeout=10.0, follow_redirects=False)
 
+    def _fetch_frame_rtsp(self) -> tuple[Any, bytes]:
+        """Grab the newest frame from the RTSP sub-stream and JPEG-encode it in RAM.
+
+        Used when POLL_SOURCE=rtsp (e.g. firmware whose Snap CGI hangs). A grabber that
+        yields nothing within the wait is torn down so the next poll reconnects fresh.
+        """
+        import cv2
+
+        from scribewatcher.live import _LatestFrameGrabber
+
+        if self._rtsp_grabber is None:
+            self._rtsp_grabber = _LatestFrameGrabber(self.settings.build_poll_rtsp_url())
+            self._rtsp_grabber.start()
+            self._rtsp_seq = 0
+
+        frame = None
+        err: str | None = None
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            frame, seq, err = self._rtsp_grabber.get_latest(self._rtsp_seq)
+            if frame is not None:
+                self._rtsp_seq = seq
+                break
+            if self._stop_event.wait(timeout=0.2):
+                break
+        if frame is None:
+            self._rtsp_grabber.stop()
+            self._rtsp_grabber = None
+            raise SnapshotError(f"RTSP poll frame unavailable: {err or 'no new frame within 8s'}")
+
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        if not ok:
+            raise SnapshotError("RTSP frame JPEG encode failed")
+        return frame, buf.tobytes()
+
     def poll_once(self) -> ObservationResult:
         """Execute one strict RAM-only poll cycle and persist structured metadata."""
         self._ensure_initialized()
@@ -122,10 +166,13 @@ class TrackerPoller:
         frame_bgr = None
         try:
             if self.settings.analyzer_mode != "mock":
-                url = self.settings.build_snapshot_url()
-                jpeg_bytes = fetch_snapshot_bytes(url, client=self._http, timeout=10.0)
-                if self.settings.analyzer_mode != "vlm":
-                    frame_bgr = decode_jpeg_in_ram(jpeg_bytes)
+                if self.settings.poll_source == "rtsp":
+                    frame_bgr, jpeg_bytes = self._fetch_frame_rtsp()
+                else:
+                    url = self.settings.build_snapshot_url()
+                    jpeg_bytes = fetch_snapshot_bytes(url, client=self._http, timeout=10.0)
+                    if self.settings.analyzer_mode != "vlm":
+                        frame_bgr = decode_jpeg_in_ram(jpeg_bytes)
 
             obs = self._analyzer.analyze(frame_bgr, jpeg_bytes)
 
@@ -265,7 +312,10 @@ class TrackerPoller:
 
         if self.settings.analyzer_mode != "mock":
             try:
-                safe_url = redact_url(self.settings.build_snapshot_url())
+                if self.settings.poll_source == "rtsp":
+                    safe_url = redact_url(self.settings.build_poll_rtsp_url())
+                else:
+                    safe_url = redact_url(self.settings.build_snapshot_url())
                 mode_note = "RAM-only" if self.settings.is_ram_only else "TUNING (debug snapshots/recording enabled)"
                 logger.info(
                     "Poller started (mode=%s, interval=%.1fs, target=%s, %s)",

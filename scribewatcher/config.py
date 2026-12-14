@@ -48,6 +48,17 @@ def _env_int(name: str, default: int) -> int:
         raise ValueError(f"Environment variable {name} must be an integer, got {raw!r}") from exc
 
 
+def _env_choice(name: str, default: str, allowed: set[str]) -> str:
+    raw = (os.getenv(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw not in allowed:
+        raise ValueError(
+            f"Environment variable {name} must be one of {sorted(allowed)}, got {raw!r}"
+        )
+    return raw
+
+
 @dataclass
 class Settings:
     # Camera
@@ -60,6 +71,8 @@ class Settings:
     camera_rtsp_port: int = 554
     camera_rtsp_stream: str = "h264Preview_01_main"
     camera_rtsp_url: str = ""
+    poll_source: str = "snapshot"  # "snapshot" (HTTP Snap CGI) or "rtsp" (sub-stream frame grab)
+    poll_rtsp_stream: str = "h264Preview_01_sub"
     source_name: str = "desk_cam"
 
     # Temporary testing/tuning recording (disabled by default for RAM-only mode)
@@ -144,6 +157,15 @@ class Settings:
         stream = self.camera_rtsp_stream.lstrip("/")
         return f"rtsp://{user}:{pwd}@{self.camera_host}:{self.camera_rtsp_port}/{stream}"
 
+    def build_poll_rtsp_url(self) -> str:
+        """RTSP URL the poller grabs frames from when POLL_SOURCE=rtsp (sub-stream by default)."""
+        if not self.camera_host.strip():
+            return self.build_rtsp_url()
+        user = quote(self.camera_user, safe="")
+        pwd = quote(self.camera_password, safe="")
+        stream = self.poll_rtsp_stream.lstrip("/")
+        return f"rtsp://{user}:{pwd}@{self.camera_host}:{self.camera_rtsp_port}/{stream}"
+
     @property
     def is_ram_only(self) -> bool:
         return not (self.recording_enabled or self.save_debug_snapshots)
@@ -174,6 +196,9 @@ class Settings:
             camera_rtsp_stream=os.getenv("CAMERA_RTSP_STREAM", "h264Preview_01_main").strip()
             or "h264Preview_01_main",
             camera_rtsp_url=os.getenv("CAMERA_RTSP_URL", "").strip(),
+            poll_source=_env_choice("POLL_SOURCE", "snapshot", {"snapshot", "rtsp"}),
+            poll_rtsp_stream=os.getenv("POLL_RTSP_STREAM", "h264Preview_01_sub").strip()
+            or "h264Preview_01_sub",
             source_name=os.getenv("SOURCE_NAME", "desk_cam").strip() or "desk_cam",
             recording_enabled=_env_bool("RECORDING_ENABLED", False),
             save_debug_snapshots=_env_bool("SAVE_DEBUG_SNAPSHOTS", False),
