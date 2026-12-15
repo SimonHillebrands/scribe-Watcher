@@ -191,6 +191,80 @@ class TestSinkPusher(unittest.TestCase):
         self.assertEqual(remaining, {id_recent_pushed, id_old_unpushed})
         self.assertNotIn(id_old_pushed, remaining)
 
+    def test_422_poison_pill_isolated_without_blocking_valid_rows(self) -> None:
+        ids = _insert_obs(self.db, 3)
+        headers = {"X-Scribe-Sink-Accepts": ARRAY_NAME}
+        bad_ts_ms = int((BASE_TS + timedelta(seconds=10)).timestamp() * 1000)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            batch = json.loads(request.content)[ARRAY_NAME]
+            if any(row["ts_ms"] == bad_ts_ms for row in batch):
+                return httpx.Response(422, json={"error": "bad row"})
+            return httpx.Response(204, headers=headers)
+
+        pusher = self._pusher(handler)
+        result = pusher.push_once()
+
+        self.assertEqual(result["pushed"], 2)
+        self.assertEqual(result["quarantined"], 1)
+        self.assertIsNone(result["error"])
+        self.assertEqual(pusher.watermark, ids[-1])
+        self.assertEqual(pusher.status()["quarantined_total"], 1)
+
+    def test_wholesale_422_holds_watermark_and_quarantines_nothing(self) -> None:
+        _insert_obs(self.db, 3)
+        headers = {"X-Scribe-Sink-Accepts": ARRAY_NAME}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            batch = json.loads(request.content)[ARRAY_NAME]
+            if batch:
+                return httpx.Response(422, json={"error": "schema mismatch"})
+            return httpx.Response(204, headers=headers)
+
+        pusher = self._pusher(handler)
+        result = pusher.push_once()
+
+        self.assertEqual(result["pushed"], 0)
+        self.assertEqual(result["quarantined"], 0)
+        self.assertIn("holding", result["error"])
+        self.assertEqual(pusher.watermark, 0)
+        self.assertEqual(len(self.db.get_observations_after_id(0)), 3)
+
+    def test_single_row_422_is_held_not_discarded(self) -> None:
+        _insert_obs(self.db, 1)
+        headers = {"X-Scribe-Sink-Accepts": ARRAY_NAME}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            batch = json.loads(request.content)[ARRAY_NAME]
+            if batch:
+                return httpx.Response(400, json={"error": "proxy hiccup"})
+            return httpx.Response(204, headers=headers)
+
+        pusher = self._pusher(handler)
+        result = pusher.push_once()
+
+        self.assertEqual(result["quarantined"], 0)
+        self.assertEqual(pusher.watermark, 0)
+        self.assertEqual(len(self.db.get_observations_after_id(0)), 1)
+
+    def test_401_auth_error_does_not_quarantine_or_advance_watermark(self) -> None:
+        _insert_obs(self.db, 2)
+        headers = {"X-Scribe-Sink-Accepts": ARRAY_NAME}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            batch = json.loads(request.content)[ARRAY_NAME]
+            if batch:
+                return httpx.Response(401, json={"error": "invalid token"})
+            return httpx.Response(204, headers=headers)
+
+        pusher = self._pusher(handler)
+        result = pusher.push_once()
+
+        self.assertEqual(result["pushed"], 0)
+        self.assertEqual(result["quarantined"], 0)
+        self.assertIn("401", result["error"])
+        self.assertEqual(pusher.watermark, 0)
+
     def test_disabled_without_config(self) -> None:
         pusher = SinkPusher(Settings(), self.db)
         self.assertFalse(pusher.enabled)

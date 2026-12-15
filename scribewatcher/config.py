@@ -10,7 +10,7 @@ from urllib.parse import quote, urlencode
 
 from dotenv import load_dotenv
 
-_PASSWORD_PARAM_RE = re.compile(r"(password=)([^&\s]+)", re.IGNORECASE)
+_PASSWORD_PARAM_RE = re.compile(r"((?:password|token)=)([^&\s]+)", re.IGNORECASE)
 _URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)([^@\s]+)(@)")
 
 

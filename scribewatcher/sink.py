@@ -15,6 +15,7 @@ import logging
 import math
 import re
 import threading
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -29,6 +30,8 @@ logger = logging.getLogger("scribewatcher.sink")
 
 ARRAY_NAME = "camera_observations"
 WATERMARK_KEY = "sink_last_pushed_id"
+# More rejections than this in one cycle is a broken pipeline, not poison rows.
+QUARANTINE_CAP_PER_CYCLE = 25
 _VALID_DRINKS = {"coffee", "water", "tea", "beer", "wine", "soda", "energy_drink", "none", "unknown"}
 _MAX_BACKOFF_SECONDS = 900.0
 
@@ -133,6 +136,7 @@ class SinkPusher:
         self._thread: threading.Thread | None = None
         self._accepted = False
         self._consecutive_errors = 0
+        self._last_prune_monotonic: float = 0.0
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "enabled": self.enabled,
@@ -141,6 +145,7 @@ class SinkPusher:
             "watermark_id": self.watermark,
             "pushed_total": 0,
             "pruned_total": 0,
+            "quarantined_total": 0,
             "consecutive_errors": 0,
             "last_push_ts": None,
             "last_error": None,
@@ -193,6 +198,80 @@ class SinkPusher:
 
     # --- one push cycle (also the unit-test seam) ---
 
+    @staticmethod
+    def _error_detail(response: httpx.Response) -> str:
+        try:
+            return json.dumps(response.json())[:200]
+        except Exception:
+            return ""
+
+    def _quarantine_or_isolate_4xx(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        url: str,
+        headers: dict[str, str],
+        initial_exc: httpx.HTTPStatusError,
+    ) -> tuple[int, int, str]:
+        """Isolate poison-pill (400/422) rows without ever sweeping the outbox.
+
+        Probes each row of the failed batch alone; re-sends are safe because the
+        sink dedupes on (device, ts, source). The watermark advances only when the
+        batch proved *mixed* (some rows accepted, a few rejected): a batch the sink
+        rejects wholesale means the sink or our serializer is broken, so the rows
+        are held for retry instead of drained into quarantine and later pruned.
+
+        Returns (pushed_count, quarantined_count, status) with status one of
+        "ok" (watermark advanced), "systemic" (nothing moved; hold and retry),
+        "gone" (sink stopped announcing the array; nothing moved).
+        Raises any non-400/422 HTTP/network error so the caller retries with backoff.
+        """
+        assert self._client is not None
+        accepted = 0
+        rejected = 0
+        last_probed_id: int | None = None
+
+        for row in rows:
+            if self._stop_event.is_set() or rejected > QUARANTINE_CAP_PER_CYCLE:
+                break
+            payload = {ARRAY_NAME: [serialize_observation(row)]}
+            try:
+                resp = self._client.post(url, headers=headers, json=payload)
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in {400, 422}:
+                    logger.error(
+                        "Sink rejected observation id=%d with %d %s",
+                        row["id"],
+                        exc.response.status_code,
+                        self._error_detail(exc.response),
+                    )
+                    rejected += 1
+                    last_probed_id = row["id"]
+                    continue
+                raise
+            if not _accepts_array(resp):
+                return 0, 0, "gone"
+            accepted += 1
+            last_probed_id = row["id"]
+
+        if rejected and (accepted == 0 or rejected > QUARANTINE_CAP_PER_CYCLE):
+            logger.error(
+                "Sink rejected %d row(s) with no mixed acceptance; holding the outbox (watermark %d)",
+                rejected,
+                self.watermark,
+            )
+            return 0, 0, "systemic"
+        if last_probed_id is not None:
+            self.db.set_sync_value(WATERMARK_KEY, str(last_probed_id))
+            if rejected:
+                logger.error(
+                    "Quarantined %d observation(s) out of a mixed batch; watermark now %d",
+                    rejected,
+                    last_probed_id,
+                )
+        return accepted, rejected, "ok"
+
     def push_once(self) -> dict[str, Any]:
         """Probe/push one cycle. Returns {"pushed": n, "accepted": bool, "error": str | None}."""
         if self._client is None:
@@ -203,6 +282,7 @@ class SinkPusher:
         }
         url = f"{self.settings.sink_url}/v1/batch"
         pushed = 0
+        quarantined = 0
         error: str | None = None
 
         try:
@@ -223,8 +303,31 @@ class SinkPusher:
                 if not rows:
                     break
                 payload = {ARRAY_NAME: [serialize_observation(r) for r in rows]}
-                resp = self._client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
+                try:
+                    resp = self._client.post(url, headers=headers, json=payload)
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code in {400, 422}:
+                        iso_pushed, iso_quarantined, status = self._quarantine_or_isolate_4xx(
+                            rows, url=url, headers=headers, initial_exc=exc
+                        )
+                        pushed += iso_pushed
+                        quarantined += iso_quarantined
+                        if status == "gone":
+                            self._accepted = False
+                            error = "sink stopped announcing camera_observations; rows not stored"
+                            break
+                        if status == "systemic":
+                            error = (
+                                "sink rejected the whole batch (400/422); "
+                                "holding the outbox for retry"
+                            )
+                            break
+                        if len(rows) < self.settings.sink_batch_max:
+                            break
+                        continue
+                    raise
+
                 if not _accepts_array(resp):
                     # The sink answered 2xx but does not know the array (rolled back?):
                     # it ignored the rows, so the watermark must not move.
@@ -236,34 +339,49 @@ class SinkPusher:
                 if len(rows) < self.settings.sink_batch_max:
                     break
 
-            if pushed and self.settings.sink_retention_days > 0:
+            now_mono = time.monotonic()
+            should_prune = (
+                self.settings.sink_retention_days > 0
+                and self.watermark > 0
+                and (pushed > 0 or (now_mono - self._last_prune_monotonic) >= 3600.0)
+            )
+            if should_prune:
                 cutoff = to_utc_iso(utc_now() - timedelta(days=self.settings.sink_retention_days))
                 pruned = self.db.prune_pushed_observations(
                     max_pushed_id=self.watermark, before_utc_iso=cutoff
                 )
+                self._last_prune_monotonic = now_mono
                 if pruned:
                     with self._status_lock:
                         self._status["pruned_total"] += pruned
 
         except httpx.HTTPStatusError as exc:
-            detail = ""
-            try:
-                detail = json.dumps(exc.response.json())[:200]
-            except Exception:
-                pass
+            detail = self._error_detail(exc.response)
             error = f"sink answered {exc.response.status_code} {detail}".strip()
         except httpx.HTTPError as exc:
             error = f"sink unreachable: {type(exc).__name__}"
 
         self._consecutive_errors = self._consecutive_errors + 1 if error else 0
-        self._note(accepted=self._accepted, error=error, pushed=pushed)
+        self._note(accepted=self._accepted, error=error, pushed=pushed, quarantined=quarantined)
         if error:
             logger.warning("Sink push failed: %s", error)
-        elif pushed:
-            logger.info("Pushed %d observation(s) to scribe-sink (watermark=%d)", pushed, self.watermark)
-        return {"pushed": pushed, "accepted": self._accepted, "error": error}
+        elif pushed or quarantined:
+            logger.info(
+                "Pushed %d observation(s) to scribe-sink (quarantined=%d, watermark=%d)",
+                pushed,
+                quarantined,
+                self.watermark,
+            )
+        return {"pushed": pushed, "quarantined": quarantined, "accepted": self._accepted, "error": error}
 
-    def _note(self, *, accepted: bool, error: str | None, pushed: int = 0) -> None:
+    def _note(
+        self,
+        *,
+        accepted: bool,
+        error: str | None,
+        pushed: int = 0,
+        quarantined: int = 0,
+    ) -> None:
         with self._status_lock:
             self._status["enabled"] = self.enabled
             self._status["accepted"] = accepted
@@ -273,6 +391,8 @@ class SinkPusher:
             if pushed:
                 self._status["pushed_total"] += pushed
                 self._status["last_push_ts"] = to_utc_iso(utc_now())
+            if quarantined:
+                self._status["quarantined_total"] += quarantined
 
     def _run_loop(self) -> None:
         with self._status_lock:

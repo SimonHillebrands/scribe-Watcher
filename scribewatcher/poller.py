@@ -293,7 +293,7 @@ class TrackerPoller:
                         obs.debug_frame,
                         activity=obs.activity,
                         confidence=obs.confidence,
-                        posture_score=obs.posture_score,
+                        posture_score=smoothed_posture,
                         slouch_angle=obs.slouch_angle,
                         mouth_open_ratio=obs.mouth_open_ratio,
                         phone_detected=obs.phone_detected,

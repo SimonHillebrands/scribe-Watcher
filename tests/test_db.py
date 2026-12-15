@@ -75,6 +75,25 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(tl["segments"][0]["duration_seconds"], 20.0)
         self.assertEqual(tl["segments"][1]["activity"], "phone")
 
+    def test_timeline_prefers_smoothed_posture_over_raw_column(self) -> None:
+        base = datetime(2026, 12, 12, 15, 0, 0, tzinfo=timezone.utc)
+        self.db.insert_observation(
+            ObservationResult(
+                presence=True,
+                activity="working",
+                posture_score=4.0,  # raw single-frame spike stored for sink
+                meta={"smoothed_posture_score": 88.0},
+                analyzer="cv",
+            ),
+            ts=base,
+        )
+        tl = self.db.get_day_timeline("2026-12-12", tz_offset_minutes=-300)
+        self.assertEqual(tl["summary"]["avg_posture_score"], 88.0)
+        self.assertEqual(tl["posture_series"][0]["posture_score"], 88.0)
+        # Raw value remains untouched in the stored row for scribe-sink
+        raw_row = self.db.get_observations_after_id(0)[0]
+        self.assertEqual(raw_row["posture_score"], 4.0)
+
     def test_event_debounce_and_force(self) -> None:
         t0 = datetime(2026, 12, 12, 13, 30, 0, tzinfo=timezone.utc)
         r1 = self.db.record_event(name="5mg pill", debounce_seconds=300, ts=t0)

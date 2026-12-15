@@ -549,9 +549,37 @@ def create_app(
                 jpeg_bytes = (settings.recording_dir / rel).read_bytes()
                 used_source = rel
             else:
-                url = test_settings.build_snapshot_url()
-                jpeg_bytes = fetch_snapshot_bytes(url, timeout=10.0)
-                used_source = "live_camera_ram"
+                if test_settings.poll_source == "rtsp":
+                    import cv2
+                    import time as _time
+                    from scribewatcher.live import _LatestFrameGrabber
+
+                    grabber = _LatestFrameGrabber(test_settings.build_poll_rtsp_url())
+                    grabber.start()
+                    frame = None
+                    try:
+                        deadline = _time.monotonic() + 8.0
+                        while _time.monotonic() < deadline:
+                            frame, _, err = grabber.get_latest(0)
+                            if frame is not None:
+                                break
+                            if err:
+                                raise RuntimeError(err)
+                            _time.sleep(0.15)
+                    finally:
+                        grabber.stop()
+                    if frame is None:
+                        raise RuntimeError("RTSP live frame unavailable within 8s")
+                    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                    del frame
+                    if not ok:
+                        raise RuntimeError("Failed to encode RTSP frame for VLM test")
+                    jpeg_bytes = buf.tobytes()
+                    used_source = "live_rtsp_ram"
+                else:
+                    url = test_settings.build_snapshot_url()
+                    jpeg_bytes = fetch_snapshot_bytes(url, timeout=10.0)
+                    used_source = "live_camera_ram"
 
             analyzer = VLMAnalyzer(test_settings)
             try:

@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ScribeWatcher — System Map &amp; Decision Records</title>
+<style>
+:root {
+  --bg: #f7f8f7;
+  --surface: #ffffff;
+  --surface-2: #eef2ef;
+  --ink: #1c2420;
+  --muted: #5b6861;
+  --line: #d4ddd7;
+  --accent: #0e7a6c;
+  --accent-soft: rgba(14, 122, 108, 0.12);
+  --good: #1a7f37;
+  --warn: #9a6700;
+  --warn-soft: rgba(154, 103, 0, 0.12);
+  --danger: #b42318;
+  --ram-bg: rgba(14, 122, 108, 0.06);
+  --code-bg: #eef1ef;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131715;
+    --surface: #1b211e;
+    --surface-2: #222a26;
+    --ink: #e6ebe8;
+    --muted: #9fada6;
+    --line: #2e3833;
+    --accent: #4cc3b0;
+    --accent-soft: rgba(76, 195, 176, 0.14);
+    --good: #57ab5a;
+    --warn: #d4a72c;
+    --warn-soft: rgba(212, 167, 44, 0.14);
+    --danger: #f87171;
+    --ram-bg: rgba(76, 195, 176, 0.07);
+    --code-bg: #242c28;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #131715;
+  --surface: #1b211e;
+  --surface-2: #222a26;
+  --ink: #e6ebe8;
+  --muted: #9fada6;
+  --line: #2e3833;
+  --accent: #4cc3b0;
+  --accent-soft: rgba(76, 195, 176, 0.14);
+  --good: #57ab5a;
+  --warn: #d4a72c;
+  --warn-soft: rgba(212, 167, 44, 0.14);
+  --danger: #f87171;
+  --ram-bg: rgba(76, 195, 176, 0.07);
+  --code-bg: #242c28;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 32px 20px 64px;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+header h1 {
+  font-size: clamp(1.45rem, 3.5vw, 1.95rem);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  margin: 0 0 6px;
+}
+.sub {
+  color: var(--muted);
+  margin: 0;
+  max-width: 68ch;
+  font-size: 0.94rem;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot.good { background: var(--good); }
+.dot.accent { background: var(--accent); }
+.dot.warn { background: var(--warn); }
+button.theme-btn {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.theme-btn:hover { border-color: var(--accent); }
+h2 {
+  font-size: 1.08rem;
+  margin: 32px 0 10px;
+  letter-spacing: -0.005em;
+}
+figure {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 14px 12px;
+  overflow-x: auto;
+}
+figure svg {
+  width: 100%;
+  height: auto;
+  min-width: 780px;
+  display: block;
+  margin: 0 auto;
+}
+figcaption {
+  font-size: 0.82rem;
+  color: var(--muted);
+  padding: 8px 4px 2px;
+}
+/* Interactive SVG nodes */
+.node {
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.node rect.box {
+  fill: var(--surface);
+  stroke: var(--line);
+  stroke-width: 1.6;
+  rx: 8;
+  transition: stroke 0.15s ease, fill 0.15s ease, stroke-width 0.15s ease;
+}
+.node.ram-node rect.box {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-opacity: 0.55;
+}
+.node.external rect.box {
+  fill: var(--surface-2);
+  stroke-dasharray: 5 3;
+}
+.node:hover rect.box {
+  stroke: var(--accent);
+  stroke-width: 2.2;
+}
+.node.selected rect.box {
+  stroke: var(--accent);
+  stroke-width: 2.8;
+  fill: var(--accent-soft);
+}
+.node text.title {
+  fill: var(--ink);
+  font-weight: 700;
+  font-size: 12.5px;
+}
+.node text.desc {
+  fill: var(--muted);
+  font-size: 10.5px;
+}
+.node text.d-tag {
+  fill: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9.8px;
+  font-weight: 600;
+}
+.zone-label {
+  fill: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.edge {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+.edge.opt {
+  stroke-dasharray: 4 4;
+  opacity: 0.72;
+}
+.edge.accent {
+  stroke: var(--accent);
+  stroke-width: 1.9;
+}
+.edge-lbl {
+  fill: var(--muted);
+  font-size: 9.8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+/* Inspector card */
+.inspector {
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: 10px;
+  padding: 18px 20px;
+}
+.inspector-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.inspector h3 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+.files {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--accent);
+}
+.inspector p {
+  margin: 6px 0 12px;
+  color: var(--ink);
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+@media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+.subbox {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.subbox h4 {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.subbox ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.86rem;
+}
+.subbox li { margin-bottom: 5px; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82em;
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+/* Decision grid */
+.dec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
+}
+.dec-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 11px 13px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.dec-card:hover { border-color: var(--accent); }
+.dec-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.dec-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+.dec-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  margin: 2px 0 4px;
+}
+.dec-why {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0;
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>ScribeWatcher — System Map</h1>
+      <p class="sub">
+        Clickable architecture &amp; decision map drawn from <code>DESIGN.md</code>.
+        Click any component or decision card below to inspect its contract surface, invariants, and backing tests.
+      </p>
+      <div class="chips">
+        <span class="chip"><span class="dot good"></span>RAM-only pixel boundary</span>
+        <span class="chip"><span class="dot accent"></span>PI-445 / PI-446 flat metrics outbox</span>
+        <span class="chip"><span class="dot warn"></span>43 unit tests · 12 decision records</span>
+      </div>
+    </div>
+    <button id="themeToggle" class="theme-btn" type="button">Toggle theme</button>
+  </header>
+
+  <h2>1. Architecture &amp; Privacy Boundary (click any component)</h2>
+  <figure>
+    <svg viewBox="0 0 1000 470" role="img" aria-label="ScribeWatcher system architecture">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--muted)" />
+        </marker>
+        <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--accent)" />
+        </marker>
+      </defs>
+
+      <!-- Strict RAM-only pixel zone -->
+      <rect x="200" y="18" width="405" height="278" rx="12" fill="var(--ram-bg)" stroke="var(--accent)" stroke-dasharray="6 4" stroke-width="1.5" />
+      <text x="214" y="38" class="zone-label">RAM-ONLY PIXEL ZONE (0 frames saved by default)</text>
+
+      <!-- Metadata-only persistence & network zone -->
+      <rect x="625" y="18" width="360" height="432" rx="12" fill="none" stroke="var(--line)" stroke-width="1.4" />
+      <text x="639" y="38" class="zone-label" style="fill:var(--muted)">METADATA-ONLY OUTBOX &amp; TAILNET</text>
+
+      <!-- Edges -->
+      <path d="M 168 106 L 216 106" class="edge accent" marker-end="url(#arrow-accent)" />
+      <text x="172" y="96" class="edge-lbl">RTSP/Snap</text>
+
+      <path d="M 168 130 C 185 130, 185 352, 216 352" class="edge opt" marker-end="url(#arrow)" />
+      <text x="148" y="255" class="edge-lbl">RTSP (opt-in)</text>
+
+      <path d="M 380 106 L 420 106" class="edge accent" marker-end="url(#arrow-accent)" />
+      <text x="383" y="96" class="edge-lbl">BGR RAM</text>
+
+      <path d="M 380 124 C 398 124, 398 214, 420 214" class="edge opt" marker-end="url(#arrow)" />
+      <text x="384" y="175" class="edge-lbl">&le;1024px</text>
+
+      <path d="M 590 106 L 642 106" class="edge accent" marker-end="url(#arrow-accent)" />
+      <text x="596" y="96" class="edge-lbl">metrics</text>
+
+      <path d="M 590 214 C 618 214, 618 126, 642 126" class="edge opt" marker-end="url(#arrow)" />
+
+      <path d="M 735 148 L 735 190" class="edge accent" marker-end="url(#arrow-accent)" />
+      <text x="742" y="174" class="edge-lbl">raw row + meta</text>
+
+      <path d="M 825 232 L 850 232" class="edge accent" marker-end="url(#arrow-accent)" />
+
+      <path d="M 735 276 L 735 322" class="edge accent" marker-end="url(#arrow-accent)" />
+      <text x="742" y="303" class="edge-lbl">id &gt; watermark</text>
+
+      <path d="M 825 366 L 850 366" class="edge accent" marker-end="url(#arrow-accent)" />
+
+      <path d="M 168 416 C 360 416, 480 416, 642 252" class="edge" marker-end="url(#arrow)" />
+      <text x="412" y="408" class="edge-lbl">POST /event (debounced NFC tap)</text>
+
+      <path d="M 380 356 L 642 246" class="edge opt" marker-end="url(#arrow)" />
+      <text x="484" y="328" class="edge-lbl">gap-only backfill</text>
+
+      <!-- Nodes -->
+      <g class="node external" data-id="camera" transform="translate(16, 70)">
+        <rect class="box" width="152" height="82" />
+        <text x="12" y="25" class="title">Reolink E1 Pro</text>
+        <text x="12" y="43" class="desc">Wi-Fi · No audio</text>
+        <text x="12" y="58" class="desc">Screen out of frame</text>
+        <text x="12" y="73" class="d-tag">D-01 · D-02 · D-03</text>
+      </g>
+
+      <g class="node ram-node" data-id="capture" transform="translate(218, 66)">
+        <rect class="box" width="162" height="82" />
+        <text x="12" y="24" class="title">Frame Capture</text>
+        <text x="12" y="42" class="desc">RTSP sub-stream grabber</text>
+        <text x="12" y="57" class="desc">or HTTP Snap + Live MJPEG</text>
+        <text x="12" y="72" class="d-tag">D-01 · D-02 · D-03</text>
+      </g>
+
+      <g class="node ram-node" data-id="cv" transform="translate(422, 66)">
+        <rect class="box" width="168" height="82" />
+        <text x="12" y="24" class="title">CVAnalyzer (CPU)</text>
+        <text x="12" y="42" class="desc">YOLOv8n + person-ROI zoom</text>
+        <text x="12" y="57" class="desc">3D Pose + head-ROI FaceMesh</text>
+        <text x="12" y="72" class="d-tag">D-04</text>
+      </g>
+
+      <g class="node ram-node" data-id="vlm" transform="translate(422, 174)">
+        <rect class="box" width="168" height="86" />
+        <text x="12" y="24" class="title">VLMAnalyzer (opt)</text>
+        <text x="12" y="42" class="desc">LM Studio / Ollama /</text>
+        <text x="12" y="57" class="desc">OpenAI / Gemini / Claude</text>
+        <text x="12" y="74" class="d-tag">D-06</text>
+      </g>
+
+      <g class="node" data-id="tuning" transform="translate(218, 314)">
+        <rect class="box" width="162" height="86" />
+        <text x="12" y="24" class="title">Tuning &amp; Backfill</text>
+        <text x="12" y="42" class="desc">Opt-in fMP4 (-an, 7d/15GB)</text>
+        <text x="12" y="57" class="desc">SD/folder gap backfill</text>
+        <text x="12" y="74" class="d-tag">D-11 · D-12</text>
+      </g>
+
+      <g class="node external" data-id="nfc" transform="translate(16, 378)">
+        <rect class="box" width="152" height="72" />
+        <text x="12" y="24" class="title">Android NFC Tags</text>
+        <text x="12" y="42" class="desc">NTAG215 · Tasker / Macro</text>
+        <text x="12" y="59" class="d-tag">D-10</text>
+      </g>
+
+      <g class="node" data-id="poller" transform="translate(644, 66)">
+        <rect class="box" width="182" height="82" />
+        <text x="12" y="24" class="title">TrackerPoller</text>
+        <text x="12" y="42" class="desc">Raw posture + 3-frame median</text>
+        <text x="12" y="57" class="desc">Talking streak + VLM trigger</text>
+        <text x="12" y="72" class="d-tag">D-05 · D-06</text>
+      </g>
+
+      <g class="node" data-id="sqlite" transform="translate(644, 192)">
+        <rect class="box" width="182" height="84" />
+        <text x="12" y="24" class="title">SQLite WAL Outbox</text>
+        <text x="12" y="42" class="desc">observations · events</text>
+        <text x="12" y="57" class="desc">sync_state watermark</text>
+        <text x="12" y="74" class="d-tag">D-05 · D-09 · D-10</text>
+      </g>
+
+      <g class="node" data-id="web" transform="translate(852, 192)">
+        <rect class="box" width="120" height="84" />
+        <text x="10" y="24" class="title">Web :8765</text>
+        <text x="10" y="42" class="desc">Dashboard UI</text>
+        <text x="10" y="57" class="desc">/event · /api/*</text>
+        <text x="10" y="74" class="d-tag">D-01 · D-10 · D-11</text>
+      </g>
+
+      <g class="node" data-id="sinkpusher" transform="translate(644, 324)">
+        <rect class="box" width="182" height="86" />
+        <text x="12" y="24" class="title">SinkPusher</text>
+        <text x="12" y="42" class="desc">Accepts-probe · 4xx isolate</text>
+        <text x="12" y="57" class="desc">Backoff · 14d prune</text>
+        <text x="12" y="74" class="d-tag">D-07 · D-08 · D-09</text>
+      </g>
+
+      <g class="node external" data-id="scribesink" transform="translate(852, 324)">
+        <rect class="box" width="120" height="86" />
+        <text x="10" y="24" class="title">scribe-sink</text>
+        <text x="10" y="42" class="desc">Pi · Tailnet</text>
+        <text x="10" y="57" class="desc">System of record</text>
+        <text x="10" y="74" class="d-tag">PI-445 · PI-446</text>
+      </g>
+
+      <!-- Runtime footer bar -->
+      <g class="node" data-id="runtime" transform="translate(218, 412)">
+        <rect class="box" width="372" height="44" />
+        <text x="14" y="20" class="title">Unattended Runtime: Task Scheduler &rarr; PI-451 Supervisor (:8766)</text>
+        <text x="14" y="36" class="desc">run-scribewatcher-hidden.vbs &rarr; run-scribewatcher.cmd (5 MB log rotation, 10s ping sleep)</text>
+      </g>
+    </svg>
+    <figcaption>
+      Solid teal arrows carry live telemetry/frames; dashed arrows are opt-in (tuning recorder, VLM enrichment, backfill).
+      Pixels never cross the dashed teal RAM-only boundary into SQLite or over Tailscale.
+    </figcaption>
+  </figure>
+
+  <section id="inspector" class="inspector" aria-live="polite"></section>
+
+  <h2>2. Outbox Push &amp; Failure Recovery Mechanism (PI-445 / PI-446)</h2>
+  <figure>
+    <svg viewBox="0 0 960 170" role="img" aria-label="SinkPusher outbox protocol">
+      <defs>
+        <marker id="arr2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--accent)" />
+        </marker>
+      </defs>
+      <g transform="translate(12, 26)">
+        <rect width="170" height="106" rx="8" fill="var(--surface-2)" stroke="var(--line)" />
+        <text x="12" y="24" font-size="12" font-weight="700" fill="var(--ink)">1. Empty Probe</text>
+        <text x="12" y="44" font-size="10.5" fill="var(--muted)">POST /v1/batch</text>
+        <text x="12" y="60" font-size="10.5" fill="var(--muted)">{camera_observations:[]}</text>
+        <text x="12" y="80" font-size="10.5" fill="var(--accent)">Check X-Scribe-Sink-Accepts</text>
+        <text x="12" y="95" font-size="10" fill="var(--muted)">Missing &rarr; sleep 10m</text>
+      </g>
+      <path d="M 184 78 L 216 78" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arr2)" />
+
+      <g transform="translate(218, 26)">
+        <rect width="186" height="106" rx="8" fill="var(--surface-2)" stroke="var(--line)" />
+        <text x="12" y="24" font-size="12" font-weight="700" fill="var(--ink)">2. Read Outbox Batch</text>
+        <text x="12" y="44" font-size="10.5" fill="var(--muted)">WHERE id &gt; watermark</text>
+        <text x="12" y="60" font-size="10.5" fill="var(--muted)">ORDER BY id ASC LIMIT 500</text>
+        <text x="12" y="80" font-size="10.5" fill="var(--accent)">Serialize flat metrics</text>
+        <text x="12" y="95" font-size="10" fill="var(--muted)">Omit nulls; clean source</text>
+      </g>
+      <path d="M 406 78 L 438 78" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arr2)" />
+
+      <g transform="translate(440, 14)">
+        <rect width="236" height="130" rx="8" fill="var(--surface-2)" stroke="var(--accent)" />
+        <text x="12" y="22" font-size="12" font-weight="700" fill="var(--ink)">3. Handle Sink Response</text>
+        <text x="12" y="44" font-size="10.5" fill="var(--good)">2xx + Accepts: advance watermark</text>
+        <text x="12" y="64" font-size="10.5" fill="var(--warn)">2xx no header: hold (rollback)</text>
+        <text x="12" y="84" font-size="10.5" fill="var(--danger)">400/422: isolate &amp; quarantine 1 row</text>
+        <text x="12" y="104" font-size="10.5" fill="var(--muted)">401/429/5xx/net: hold + exp backoff</text>
+        <text x="12" y="120" font-size="10" fill="var(--muted)">(capped at 15 min)</text>
+      </g>
+      <path d="M 678 78 L 710 78" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arr2)" />
+
+      <g transform="translate(712, 26)">
+        <rect width="234" height="106" rx="8" fill="var(--surface-2)" stroke="var(--line)" />
+        <text x="12" y="24" font-size="12" font-weight="700" fill="var(--ink)">4. Bounded Local Prune</text>
+        <text x="12" y="44" font-size="10.5" fill="var(--muted)">DELETE FROM observations</text>
+        <text x="12" y="60" font-size="10.5" fill="var(--muted)">WHERE id &lt;= watermark</text>
+        <text x="12" y="76" font-size="10.5" fill="var(--muted)">AND ts &lt; now - 14 days</text>
+        <text x="12" y="95" font-size="10" fill="var(--good)">Unpushed rows are never deleted</text>
+      </g>
+    </svg>
+    <figcaption>
+      Outbox guarantees zero silent data loss across deploy skew, sink outages, and restarts, while preventing a single 400/422 poison pill from wedging newer observations.
+    </figcaption>
+  </figure>
+
+  <h2>3. Decision Records Index (click to highlight owning component)</h2>
+  <div id="decGrid" class="dec-grid"></div>
+</div>
+
+<script>
+const COMPONENTS = {
+  camera: {
+    title: "Reolink E1 Pro (Desk Camera)",
+    files: "Hardware · .env (CAMERA_HOST, CAMERA_USER, CAMERA_PASSWORD)",
+    summary: "Plug-in Wi-Fi camera positioned so the work laptop screen stays completely out of frame, with audio disabled. Provides RTSP main/sub streams and HTTP API.",
+    decisions: ["D-01", "D-02", "D-03"],
+    contracts: [
+      "RTSP sub-stream: rtsp://user:pass@host:554/h264Preview_01_sub (640x360, polling)",
+      "RTSP main stream: rtsp://user:pass@host:554/h264Preview_01_main (2880x1616, live 4MP / tuning)",
+      "HTTP Snap CGI: /cgi-bin/api.cgi?cmd=Snap&channel=0 (legacy fallback; firmware can wedge)"
+    ],
+    tests: [
+      "tests/test_analyzers.py::test_redact_url_hides_password",
+      "tests/test_recorder.py::test_rtsp_url_redaction"
+    ]
+  },
+  capture: {
+    title: "Frame Capture & Live MJPEG",
+    files: "scribewatcher/camera.py · scribewatcher/live.py",
+    summary: "Acquires frames strictly in RAM. Uses low-CPU cap.grab() / on-demand cap.retrieve() for RTSP polling and on-demand Live MJPEG streaming (0% CPU when no browser tab is viewing).",
+    decisions: ["D-01", "D-02", "D-03"],
+    contracts: [
+      "POLL_SOURCE=rtsp tears down grabber on 8s stall so next poll reconnects fresh",
+      "GET /api/live.mjpeg?stream=main|sub&min_conf=0.25&all_classes=1 (RAM-only, no DB writes)",
+      "Credentials redacted on every error message via redact_url()"
+    ],
+    tests: [
+      "tests/test_poller_rtsp.py::test_poll_once_stores_a_row_from_an_rtsp_frame",
+      "tests/test_poller_rtsp.py::test_dead_stream_raises_and_tears_down_for_reconnect",
+      "tests/test_recorder.py::test_media_endpoint_and_path_traversal_blocked"
+    ]
+  },
+  cv: {
+    title: "CVAnalyzer (YOLOv8n + MediaPipe 3D Pose & FaceMesh)",
+    files: "scribewatcher/analyzers/cv.py",
+    summary: "CPU-first local computer vision (~90-170ms/frame on Ryzen 5 5600G). Computes angle-independent 3D posture, cropped head-ROI mouth ratio, zoomed person-ROI small objects, and active sipping geometry.",
+    decisions: ["D-04"],
+    contracts: [
+      "3D pose_world_landmarks neck/head angle (2D shoulder-tilt guarded on side views where sdx < 0.08)",
+      "Person-ROI Pose fallback when full-frame Pose misses; head-ROI crop before FaceMesh",
+      "cup_detected scoped to person/desk zone; drinking_detected requires container near head_roi or raised wrist"
+    ],
+    tests: [
+      "tests/test_analyzers.py::test_posture_side_angle_does_not_explode_and_3d_world_slouch",
+      "tests/test_analyzers.py::test_active_drinking_vs_background_bottle",
+      "tests/test_recorder.py::test_head_roi_computation"
+    ]
+  },
+  vlm: {
+    title: "VLMAnalyzer (Plug-and-Play Local & Frontier)",
+    files: "scribewatcher/analyzers/vlm.py",
+    summary: "Provider-agnostic vision client supporting LM Studio (RX 6600 Vulkan), Ollama, OpenAI, Gemini OpenAI-compat, and native Anthropic Messages. Downscales frames in RAM to <=1024px and normalizes strict JSON.",
+    decisions: ["D-06"],
+    contracts: [
+      "VLM_PROVIDER=openai_compat (with VLM_MODEL=auto discovery via /v1/models) or anthropic",
+      "Returns normalized {presence, activity, posture, phone_detected, drink_detected, drink_type, drinking_now, summary}",
+      "Optional VLM_DRINK_GUIDE hint for opaque mugs/bottles; zero frames stored"
+    ],
+    tests: [
+      "tests/test_vlm.py::test_prepare_jpeg_downscales_wide_frames",
+      "tests/test_vlm.py::test_openai_compat_auto_model_discovery_and_json",
+      "tests/test_vlm.py::test_anthropic_native_provider"
+    ]
+  },
+  poller: {
+    title: "TrackerPoller (Orchestration & Local Smoothing)",
+    files: "scribewatcher/poller.py",
+    summary: "Runs every POLL_INTERVAL_SECONDS (7s). Preserves raw posture_score in the DB column for scribe-sink, computes 3-frame median in meta['smoothed_posture_score'] + talking streak for local classification, and drops frame buffers in finally.",
+    decisions: ["D-03", "D-05", "D-06"],
+    contracts: [
+      "observations.posture_score = raw; meta.smoothed_posture_score = 3-frame median",
+      "2-of-3 talking_proxy streak promotes local activity to 'meeting'",
+      "Hybrid VLM fires on VLM_INTERVAL_SECONDS or CV transitions (gated by VLM_MIN_COOLDOWN_SECONDS)"
+    ],
+    tests: [
+      "tests/test_analyzers.py::test_poller_mock_and_talking_streak_smoothing",
+      "tests/test_analyzers.py::test_poller_posture_median_suppresses_single_frame_spike"
+    ]
+  },
+  sqlite: {
+    title: "SQLite WAL Outbox",
+    files: "scribewatcher/db.py · data/scribewatcher.db",
+    summary: "Thread-safe WAL-mode SQLite store shared by the poller, NFC webhook, dashboard, and SinkPusher. Acts as a 14-day rolling outbox rather than a permanent archive.",
+    decisions: ["D-05", "D-09", "D-10"],
+    contracts: [
+      "Tables: observations (indexed on ts & source+ts), events (NFC meds/supps), sync_state (watermark)",
+      "get_day_timeline() prefers meta.smoothed_posture_score for local charts while keeping raw column intact",
+      "prune_pushed_observations() only deletes rows where id <= watermark AND ts < cutoff"
+    ],
+    tests: [
+      "tests/test_db.py::test_insert_and_timeline_summary",
+      "tests/test_db.py::test_timeline_prefers_smoothed_posture_over_raw_column",
+      "tests/test_sink_push.py::test_prune_deletes_only_pushed_and_old"
+    ]
+  },
+  web: {
+    title: "Starlette Server & Timeline Dashboard (:8765)",
+    files: "scribewatcher/server.py · scribewatcher/static/index.html",
+    summary: "Single-file offline-safe dashboard, debounced NFC /event webhook, live MJPEG endpoint, VLM tester, and tuning media inspector. Production binds to Tailscale IP (SERVER_HOST=100.108.85.11).",
+    decisions: ["D-01", "D-10", "D-11"],
+    contracts: [
+      "GET /api/health reports ram_only and frames_saved_to_disk honestly",
+      "POST /event returns 201 recorded or 200 debounced within EVENT_DEBOUNCE_SECONDS",
+      "POST /api/vlm/test respects POLL_SOURCE=rtsp for live frame capture; /media validates Path.relative_to()"
+    ],
+    tests: [
+      "tests/test_server.py::test_health_status_and_dashboard_html",
+      "tests/test_server.py::test_nfc_event_endpoint_and_debounce",
+      "tests/test_server.py::test_api_token_protection"
+    ]
+  },
+  sinkpusher: {
+    title: "SinkPusher (Tailnet Outbox Delivery)",
+    files: "scribewatcher/sink.py",
+    summary: "Background thread batching raw observations to scribe-sink /v1/batch over Tailscale. Disabled when SINK_URL/SINK_TOKEN are unset or under --mock / --seed-demo.",
+    decisions: ["D-07", "D-08", "D-09"],
+    contracts: [
+      "Envelope {ts_ms, source, analyzer, metrics}; untaken metrics omitted; source matches ^[a-z][a-z0-9_]{0,39}$",
+      "Advances watermark only on 2xx announcing camera_observations in X-Scribe-Sink-Accepts",
+      "Isolates & quarantines single 400/422 poison pills; retries 401/403/429/5xx with exponential backoff"
+    ],
+    tests: [
+      "tests/test_sink_push.py::test_serialization_matches_contract",
+      "tests/test_sink_push.py::test_old_sink_without_accepts_header_gets_no_rows",
+      "tests/test_sink_push.py::test_422_poison_pill_isolated_without_blocking_valid_rows",
+      "tests/test_sink_push.py::test_401_auth_error_does_not_quarantine_or_advance_watermark"
+    ]
+  },
+  scribesink: {
+    title: "scribe-sink (Pi · System of Record)",
+    files: "pi-server: services/scribe-sink · specs/scribewatcher-satellite.md",
+    summary: "Central telemetry store on the Pi. Owns long-term retention, nightly/off-Pi backups, and sink-side derivations (desk presence lane, posture trends) consumed by the time-use page and Pluto.",
+    decisions: ["D-05", "D-07", "D-08"],
+    contracts: [
+      "POST /v1/batch with Authorization: Bearer $SCRIBE_SINK_TOKEN_DESKTOP",
+      "Announces X-Scribe-Sink-Accepts: ..., camera_observations",
+      "Never receives pixels, activity verdicts, or smoothed scores"
+    ],
+    tests: [
+      "tests/test_sink_push.py::test_push_advances_watermark_only_on_accepted_2xx",
+      "tests/test_sink_push.py::test_untaken_measurements_are_absent_keys"
+    ]
+  },
+  tuning: {
+    title: "Tuning Recorder & SD Card Backfill",
+    files: "scribewatcher/recorder.py · scribewatcher/backfill.py",
+    summary: "Opt-in tuning recorder writes audio-free fragmented MP4 chunks with 7d/15GB/500-frame caps and 30s stall recovery. BackfillEngine replays Reolink SD or local MP4 clips idempotently to fill gaps.",
+    decisions: ["D-11", "D-12"],
+    contracts: [
+      "ffmpeg -c:v copy -an -timeout 10000000 -movflags +frag_keyframe+empty_moov+default_base_moof",
+      "Backfill skips already-covered timestamps and deletes temp downloaded MP4s immediately",
+      "Backfilled rows get id > watermark and sync automatically to scribe-sink"
+    ],
+    tests: [
+      "tests/test_recorder.py::test_snapshot_save_prune_and_purge",
+      "tests/test_backfill.py::test_local_dir_backfill_is_idempotent_and_preserves_raw_posture",
+      "tests/test_backfill.py::test_reolink_sd_http_client_search_download_and_skip_covered"
+    ]
+  },
+  nfc: {
+    title: "Android NFC Meds / Supplements",
+    files: "NTAG215 tags · MacroDroid / Tasker -> POST /event",
+    summary: "Waterproof NTAG215 stickers tap-log daily meds/supplements (5mg pill, 100mg pill, melatonin, creatine 5g) into local SQLite with 5-minute duplicate-tap debounce. Future target: forward to /v1/doses (PI-437).",
+    decisions: ["D-10"],
+    contracts: [
+      "POST /event accepts JSON, form-encoded, or query-string payloads",
+      "Repeat tap within 300s returns HTTP 200 {status:'debounced', duplicate:true}"
+    ],
+    tests: [
+      "tests/test_db.py::test_event_debounce_and_force",
+      "tests/test_server.py::test_nfc_event_endpoint_and_debounce"
+    ]
+  },
+  runtime: {
+    title: "Unattended Windows Runtime (Task Scheduler -> PI-451)",
+    files: "scripts/run-scribewatcher-hidden.vbs · scripts/run-scribewatcher.cmd",
+    summary: "Runs ScribeWatcher automatically at Windows logon with no console window, rotates data/service.log at 5 MB, and sleeps 10s via ping loopback on crash. PI-451 will replace the direct launcher with a stdlib supervisor on :8766.",
+    decisions: ["D-01", "D-09"],
+    contracts: [
+      "Skips launch if :8765 is already LISTENING",
+      "Uses ping -n 11 127.0.0.1 >nul (timeout /t fails under hidden wscript with no stdin)",
+      "Upcoming PI-451: supervisor :8766 (/status, /control) + app /api/settings"
+    ],
+    tests: [
+      "tests/test_server.py::test_health_status_and_dashboard_html"
+    ]
+  }
+};
+
+const DECISIONS = [
+  { id: "D-01", comp: "capture", title: "Strict RAM-only frames; zero audio", why: "Pixels stay in memory and are dropped immediately; audio stripped everywhere." },
+  { id: "D-02", comp: "camera", title: "Redact passwords & tokens from logs", why: "redact_url() hides HTTP passwords, RTSP userinfo, and Reolink API tokens." },
+  { id: "D-03", comp: "capture", title: "RTSP sub-stream polling alongside HTTP Snap", why: "Bypasses wedged E1 Pro Snap CGI firmware with 8s stall-reconnect." },
+  { id: "D-04", comp: "cv", title: "CPU CV: 3D Pose + ROI zooms + active sipping", why: "Angle-independent 3D posture, distant face/phone zoom, desk-scoped drinks." },
+  { id: "D-05", comp: "poller", title: "Raw measurements in DB; smoothing local only", why: "Sink derives over raw posture; local UI/HUD use 3-frame median in meta." },
+  { id: "D-06", comp: "vlm", title: "Provider-agnostic plug-and-play VLM", why: "Swaps LM Studio, Ollama, OpenAI, Gemini, and Claude with <=1024px RAM resize." },
+  { id: "D-07", comp: "sinkpusher", title: "Flat envelope + metrics PI-445 contract", why: "No privileged columns, no nulls, normalized source; new metrics need no migration." },
+  { id: "D-08", comp: "sinkpusher", title: "Accepts-gated outbox + 4xx quarantine", why: "Zero silent loss on deploy skew; isolates single 400/422 poison pills cleanly." },
+  { id: "D-09", comp: "sqlite", title: "14-day rolling outbox; mock never pushes", why: "Never prunes unpushed rows; --mock/--seed-demo disable SinkPusher." },
+  { id: "D-10", comp: "nfc", title: "Debounced /event NFC webhook", why: "Returns 200 debounced on accidental double taps; optional API_TOKEN auth." },
+  { id: "D-11", comp: "tuning", title: "Opt-in fMP4 tuning mode + rolling caps", why: "Playable in-progress chunks, 30s stall watchdog, 7d/15GB/500-snap caps, path-safe media." },
+  { id: "D-12", comp: "tuning", title: "Idempotent gap-only SD/folder backfill", why: "Skips covered timestamps/clips, deletes temp MP4s, auto-syncs via SinkPusher." }
+];
+
+function escapeHtml(s) {
+  return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+let activeComponent = "poller";
+
+function selectComponent(id, activeDecId = null) {
+  const info = COMPONENTS[id];
+  if (!info) return;
+  activeComponent = id;
+  document.querySelectorAll(".node").forEach(el => {
+    el.classList.toggle("selected", el.dataset.id === id);
+  });
+  document.querySelectorAll(".dec-card").forEach(el => {
+    const match = activeDecId ? el.dataset.dec === activeDecId : info.decisions.includes(el.dataset.dec);
+    el.classList.toggle("active", match);
+  });
+
+  const panel = document.getElementById("inspector");
+  panel.innerHTML = `
+    <div class="inspector-top">
+      <h3>${escapeHtml(info.title)}</h3>
+      <span class="files">${escapeHtml(info.files)}</span>
+    </div>
+    <p>${escapeHtml(info.summary)}</p>
+    <div class="grid-2">
+      <div class="subbox">
+        <h4>Contract Surface &amp; Invariants (${info.decisions.join(", ")})</h4>
+        <ul>${info.contracts.map(c => `<li>${escapeHtml(c)}</li>`).join("")}</ul>
+      </div>
+      <div class="subbox">
+        <h4>Backing Unit Tests</h4>
+        <ul>${info.tests.map(t => `<li><code>${escapeHtml(t)}</code></li>`).join("")}</ul>
+      </div>
+    </div>
+  `;
+}
+
+document.querySelectorAll(".node").forEach(el => {
+  el.addEventListener("click", () => selectComponent(el.dataset.id));
+});
+
+const decGrid = document.getElementById("decGrid");
+decGrid.innerHTML = DECISIONS.map(d => `
+  <div class="dec-card" data-dec="${d.id}" data-comp="${d.comp}">
+    <div class="dec-id">${d.id}</div>
+    <div class="dec-title">${escapeHtml(d.title)}</div>
+    <p class="dec-why">${escapeHtml(d.why)}</p>
+  </div>
+`).join("");
+
+decGrid.querySelectorAll(".dec-card").forEach(card => {
+  card.addEventListener("click", () => {
+    selectComponent(card.dataset.comp, card.dataset.dec);
+    document.getElementById("inspector").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+});
+
+document.getElementById("themeToggle").addEventListener("click", () => {
+  const root = document.documentElement;
+  const cur = root.getAttribute("data-theme");
+  if (cur === "dark") root.setAttribute("data-theme", "light");
+  else if (cur === "light") root.setAttribute("data-theme", "dark");
+  else root.setAttribute("data-theme", window.matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark");
+});
+
+selectComponent("poller");
+</script>
+</body>
+</html>

@@ -2,11 +2,14 @@
 
 A local, RAM-only desk productivity tracker and NFC medication logger.
 
-ScribeWatcher polls a Reolink camera's HTTP snapshot endpoint every few seconds, runs local
-computer vision (YOLOv8n + MediaPipe) **entirely in memory**, and stores only structured
-metadata rows in SQLite — never pixels. It also accepts NFC-tag webhooks (MacroDroid, Tasker,
-iOS Shortcuts, …) to log meds and supplements with duplicate-tap debounce, and serves a
-single-page timeline dashboard.
+ScribeWatcher polls a Reolink camera (via RTSP sub-stream or HTTP snapshot) every few seconds,
+runs local computer vision (YOLOv8n + MediaPipe 3D Pose & FaceMesh) **entirely in memory**, and
+stores only structured metadata rows in SQLite — never pixels. It also accepts NFC-tag webhooks
+(MacroDroid, Tasker, iOS Shortcuts, …) to log meds and supplements with duplicate-tap debounce,
+pushes raw telemetry to `scribe-sink` over Tailscale, and serves a single-page timeline dashboard.
+
+See **[DESIGN.md](DESIGN.md)** for numbered decision records and contract surfaces, and open
+**[docs/system-map.html](docs/system-map.html)** for the interactive architecture map.
 
 ## Privacy model
 
@@ -49,7 +52,8 @@ full annotated list. The essentials:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CAMERA_HOST` / `CAMERA_USER` / `CAMERA_PASSWORD` | — | Reolink camera (HTTP snapshot API) |
+| `CAMERA_HOST` / `CAMERA_USER` / `CAMERA_PASSWORD` | — | Reolink camera credentials |
+| `POLL_SOURCE` / `POLL_RTSP_STREAM` | `snapshot` / `h264Preview_01_sub` | Frame source: `snapshot` (HTTP Snap) or `rtsp` (sub-stream grab) |
 | `ANALYZER_MODE` | `cv` | `cv`, `hybrid` (CV + periodic VLM), `vlm`, or `mock` |
 | `POLL_INTERVAL_SECONDS` | `7.0` | Seconds between RAM-only polls |
 | `DB_PATH` | `data/scribewatcher.db` | SQLite database (WAL mode) |
@@ -97,8 +101,15 @@ python -m scribewatcher                  # poller + dashboard server
     --no-poller                          # dashboard + webhook API only
     --poll-once                          # one RAM-only poll, print JSON, exit
     --test-vlm [--vlm-live|--vlm-image]  # plug-and-play VLM benchmark, exit
+    --backfill-reolink [--backfill-date] # recover missed windows from Reolink SD card
+    --backfill-dir <path>                # recover missed windows from local/exported MP4s
     --purge-recordings                   # delete all tuning videos/snapshots, exit
 ```
+
+### Unattended Windows autostart
+`scripts/run-scribewatcher-hidden.vbs` launches `scripts/run-scribewatcher.cmd` with no console
+window (wired to Task Scheduler at logon). It skips launch if `:8765` is already bound, rotates
+`data/service.log` at 5 MB, and restarts after 10 seconds on exit.
 
 ## API overview
 
@@ -106,7 +117,7 @@ python -m scribewatcher                  # poller + dashboard server
 | --- | --- |
 | `GET /` | Timeline dashboard (single-file HTML) |
 | `GET /api/health` | RAM-only status + frames-saved counter |
-| `GET /api/status` | Poller/recorder/VLM state, latest observation |
+| `GET /api/status` | Poller/recorder/VLM/sink state, latest observation |
 | `GET /api/settings`, `POST /api/settings` | Runtime switches (POST needs Bearer `API_TOKEN`) |
 | `POST /event` | Record med/supplement event (debounced) |
 | `GET /api/events`, `DELETE /api/events/{id}` | List / delete events |
@@ -125,10 +136,33 @@ record: backups, trends, and derivations happen there. The local SQLite DB acts 
 outbox — rows are sent oldest-first above a persistent watermark that advances only when
 the sink answers 2xx **and** names `camera_observations` in `X-Scribe-Sink-Accepts`
 (a sink without PI-445 ignores unknown arrays, so the pusher probes and stays quiet until
-the sink announces support). Pushed rows older than `SINK_RETENTION_DAYS` (default 14) are
-pruned locally; unpushed rows are never pruned. Rows carry raw measurements (unsmoothed
-posture, mouth ratio, detection flags) plus an analyzer version stamp; verdicts like the
-activity label stay local, since the sink derives interpretation above raw data.
+the sink announces support). Pushed rows older than `SINK_RETENTION_DAYS` (default 14) are pruned locally (including hourly
+when idle); unpushed rows are never pruned. Permanently invalid (`400`/`422`) rows are isolated
+and quarantined individually so one bad row cannot block newer telemetry; `401`/`403`/`429`/`5xx`
+and network errors retry with exponential backoff without moving the watermark. Sink push is
+automatically disabled under `--mock` and `--seed-demo`. Rows carry raw measurements (unsmoothed
+posture, mouth ratio, detection flags) in a flat `metrics` object plus an analyzer version stamp;
+verdicts like the activity label stay local, since the sink derives interpretation above raw data.
+
+## Recovering missed data (Reolink SD card backfill)
+
+If the desktop was off or ScribeWatcher missed a window, you can backfill missing observations
+from the Reolink's microSD card — either directly over LAN via the Reolink HTTP API, or offline
+from a mounted SD card / Reolink app export folder. Already-recorded timestamps are skipped
+automatically, temporary downloaded MP4s are deleted immediately after each clip is processed,
+and newly backfilled rows are picked up automatically by `SinkPusher` (if `scribe-sink` is enabled).
+
+```powershell
+# Preview what clips exist on the Reolink SD card for a given local date (dry run)
+python -m scribewatcher --backfill-reolink --backfill-date 2026-12-14 --dry-run
+
+# Recover the full day (or a specific local time window) via Reolink HTTP API
+python -m scribewatcher --backfill-reolink --backfill-date 2026-12-14
+python -m scribewatcher --backfill-reolink --backfill-date 2026-12-14 --backfill-start 08:00 --backfill-end 18:00
+
+# Offline fallback: pop the SD card into a reader (or export via Reolink app) and point at the folder
+python -m scribewatcher --backfill-dir E:\ --backfill-date 2026-12-14
+```
 
 ## Supervisor
 
@@ -159,6 +193,6 @@ supervisor must listen on the address you open the dashboard on. `scripts/run-su
 python -m unittest discover -s tests -v
 ```
 
-The suite (25 tests) covers the DB/timezone/debounce logic, server API + auth, posture math,
-drinking detection geometry, recorder pruning/path-safety, and VLM parsing — no camera or GPU
-required.
+The suite (43 tests) covers DB/timezone/debounce/smoothing logic, server API + auth, 3D posture
+math, active-drinking geometry, RTSP polling, recorder pruning/path-safety, SD/folder backfill,
+`scribe-sink` outbox delivery/quarantine, and VLM parsing — no camera or GPU required.

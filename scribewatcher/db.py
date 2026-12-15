@@ -387,8 +387,9 @@ class Database:
             act = obs["activity"]
             activity_seconds[act] = activity_seconds.get(act, 0.0) + step_sec
 
-            if obs["presence"] and obs["posture_score"] is not None:
-                posture_values.append(float(obs["posture_score"]))
+            display_posture = (obs.get("meta") or {}).get("smoothed_posture_score", obs["posture_score"])
+            if obs["presence"] and display_posture is not None:
+                posture_values.append(float(display_posture))
             if obs["phone_detected"]:
                 phone_hits += 1
             if obs["cup_detected"]:
@@ -414,8 +415,8 @@ class Database:
                 seg["end_ts"] = to_utc_iso(end_dt)
                 seg["duration_seconds"] = round(seg["duration_seconds"] + step_sec, 1)
                 seg["count"] += 1
-                if obs["posture_score"] is not None:
-                    seg["_posture_sum"] += float(obs["posture_score"])
+                if display_posture is not None:
+                    seg["_posture_sum"] += float(display_posture)
                     seg["_posture_n"] += 1
                 if obs["phone_detected"]:
                     seg["phone_hits"] += 1
@@ -434,8 +435,8 @@ class Database:
                         "phone_hits": 1 if obs["phone_detected"] else 0,
                         "cup_hits": 1 if obs["cup_detected"] else 0,
                         "vlm_summaries": [vlm_summary] if vlm_summary else [],
-                        "_posture_sum": float(obs["posture_score"]) if obs["posture_score"] is not None else 0.0,
-                        "_posture_n": 1 if obs["posture_score"] is not None else 0,
+                        "_posture_sum": float(display_posture) if display_posture is not None else 0.0,
+                        "_posture_n": 1 if display_posture is not None else 0,
                     }
                 )
 
@@ -450,18 +451,20 @@ class Database:
         productive_seconds = activity_seconds.get("working", 0.0) + activity_seconds.get("meeting", 0.0)
 
         # Downsample the posture series so a full day stays under ~2000 chart points
-        posture_points = [
-            {
-                "ts": o["ts"],
-                "posture_score": o["posture_score"],
-                "activity": o["activity"],
-                "phone_detected": o["phone_detected"],
-                "cup_detected": o["cup_detected"],
-                "talking_proxy": o["talking_proxy"],
-            }
-            for o in observations
-            if o["posture_score"] is not None
-        ]
+        posture_points = []
+        for o in observations:
+            dp = (o.get("meta") or {}).get("smoothed_posture_score", o["posture_score"])
+            if dp is not None:
+                posture_points.append(
+                    {
+                        "ts": o["ts"],
+                        "posture_score": dp,
+                        "activity": o["activity"],
+                        "phone_detected": o["phone_detected"],
+                        "cup_detected": o["cup_detected"],
+                        "talking_proxy": o["talking_proxy"],
+                    }
+                )
         max_posture_points = 2000
         if len(posture_points) > max_posture_points:
             stride = -(-len(posture_points) // max_posture_points)  # ceil division
