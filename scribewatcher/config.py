@@ -127,6 +127,13 @@ class Settings:
         default_factory=lambda: ["5mg pill", "100mg pill", "melatonin", "creatine 5g"]
     )
 
+    # Runtime switches (scribewatcher.runtime): panel overrides persist here
+    settings_overrides_path: Path = field(
+        default_factory=lambda: Path("data/settings-overrides.json")
+    )
+    # Names of the environment variables that were set, so a switch can report source=".env"
+    env_keys: frozenset[str] = frozenset()
+
     def build_snapshot_url(self) -> str:
         """Build the Reolink HTTP snapshot URL without storing or logging secrets."""
         if self.camera_snapshot_url.strip():
@@ -238,4 +245,12 @@ class Settings:
             api_token=os.getenv("API_TOKEN", "").strip(),
             event_debounce_seconds=_env_int("EVENT_DEBOUNCE_SECONDS", 300),
             known_meds=known_meds,
+            settings_overrides_path=Path(
+                os.getenv("SETTINGS_OVERRIDES_PATH", "").strip() or "data/settings-overrides.json"
+            ),
+            env_keys=frozenset(
+                name
+                for name in ("SAVE_DEBUG_SNAPSHOTS", "POLL_INTERVAL_SECONDS", "SINK_PUSH_INTERVAL_SECONDS")
+                if (os.getenv(name) or "").strip()
+            ),
         )

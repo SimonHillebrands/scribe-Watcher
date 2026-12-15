@@ -23,6 +23,7 @@ import httpx
 from scribewatcher import __version__
 from scribewatcher.config import Settings
 from scribewatcher.db import Database, parse_utc_iso, to_utc_iso, utc_now
+from scribewatcher.runtime import RuntimeSettings
 
 logger = logging.getLogger("scribewatcher.sink")
 
@@ -121,9 +122,11 @@ class SinkPusher:
         db: Database,
         *,
         http_client: httpx.Client | None = None,
+        runtime: RuntimeSettings | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
+        self.runtime = runtime
         self._owns_client = http_client is None
         self._client = http_client
         self._stop_event = threading.Event()
@@ -157,6 +160,12 @@ class SinkPusher:
     def status(self) -> dict[str, Any]:
         with self._status_lock:
             return dict(self._status)
+
+    def current_interval(self) -> float:
+        """Effective push interval: a panel override if set, else the configured value."""
+        if self.runtime is not None:
+            return float(self.runtime.get("sink_push_interval_seconds"))
+        return self.settings.sink_push_interval_seconds
 
     def start(self) -> None:
         if not self.enabled:
@@ -271,13 +280,13 @@ class SinkPusher:
         logger.info(
             "Sink pusher started (url=%s, interval=%.0fs, batch<=%d, retention=%.1fd)",
             self.settings.sink_url,
-            self.settings.sink_push_interval_seconds,
+            self.current_interval(),
             self.settings.sink_batch_max,
             self.settings.sink_retention_days,
         )
         while not self._stop_event.is_set():
             result = self.push_once()
-            base = self.settings.sink_push_interval_seconds
+            base = self.current_interval()
             if result["error"]:
                 wait = min(base * (2 ** min(self._consecutive_errors, 6)), _MAX_BACKOFF_SECONDS)
             elif not result["accepted"]:

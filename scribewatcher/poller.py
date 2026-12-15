@@ -17,7 +17,8 @@ from scribewatcher.analyzers.vlm import VLMAnalyzer
 from scribewatcher.camera import SnapshotError, decode_jpeg_in_ram, fetch_snapshot_bytes
 from scribewatcher.config import Settings, redact_url
 from scribewatcher.db import Database, to_utc_iso, utc_now
-from scribewatcher.recorder import save_debug_snapshot
+from scribewatcher.recorder import prune_old_recordings, save_debug_snapshot
+from scribewatcher.runtime import RuntimeSettings
 
 logger = logging.getLogger("scribewatcher.poller")
 
@@ -32,9 +33,12 @@ class TrackerPoller:
         *,
         analyzer: FrameAnalyzer | None = None,
         vlm_analyzer: VLMAnalyzer | None = None,
+        runtime: RuntimeSettings | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
+        self.runtime = runtime
+        self._snapshots_since_prune = 0
         self._analyzer = analyzer
         self._vlm_analyzer = vlm_analyzer
         self._stop_event = threading.Event()
@@ -69,6 +73,22 @@ class TrackerPoller:
     def status(self) -> dict[str, Any]:
         with self._status_lock:
             return dict(self._status)
+
+    def current_interval(self) -> float:
+        """Effective poll interval: a panel override if set, else the configured value."""
+        if self.runtime is not None:
+            return float(self.runtime.get("poll_interval_seconds"))
+        return self.settings.poll_interval_seconds
+
+    def _apply_runtime(self) -> None:
+        """Copy the effective runtime switches onto Settings, which the analyzer reads per frame."""
+        if self.runtime is None:
+            return
+        self.settings.save_debug_snapshots = bool(self.runtime.get("tuning"))
+        self.settings.poll_interval_seconds = self.current_interval()
+        with self._status_lock:
+            self._status["poll_interval_seconds"] = self.settings.poll_interval_seconds
+            self._status["ram_only"] = self.settings.is_ram_only
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -122,6 +142,26 @@ class TrackerPoller:
         if self._http is None and self.settings.analyzer_mode != "mock":
             self._http = httpx.Client(timeout=10.0, follow_redirects=False)
 
+    def _prune_snapshots_periodically(self) -> None:
+        """Enforce the snapshot caps every 50 saves.
+
+        Tuning can be switched on from the panel in a process that started RAM-only,
+        where no recorder (and so no pruner thread) exists.
+        """
+        self._snapshots_since_prune += 1
+        if self._snapshots_since_prune < 50:
+            return
+        self._snapshots_since_prune = 0
+        try:
+            prune_old_recordings(
+                self.settings.recording_dir,
+                self.settings.recording_retention_days,
+                max_gb=self.settings.recording_max_gb,
+                max_snapshots=self.settings.snapshot_max_count,
+            )
+        except Exception as exc:
+            logger.warning("Debug snapshot prune error: %s", exc)
+
     def _fetch_frame_rtsp(self) -> tuple[Any, bytes]:
         """Grab the newest frame from the RTSP sub-stream and JPEG-encode it in RAM.
 
@@ -159,6 +199,7 @@ class TrackerPoller:
 
     def poll_once(self) -> ObservationResult:
         """Execute one strict RAM-only poll cycle and persist structured metadata."""
+        self._apply_runtime()
         self._ensure_initialized()
         assert self._analyzer is not None
 
@@ -268,6 +309,7 @@ class TrackerPoller:
                     )
                     obs.meta["debug_snapshot"] = saved_snapshot_rel
                     del stamped
+                    self._prune_snapshots_periodically()
                 except Exception as exc:
                     logger.warning("Failed to save debug snapshot: %s", exc)
                 finally:
@@ -307,6 +349,7 @@ class TrackerPoller:
         return obs
 
     def _run_loop(self) -> None:
+        self._apply_runtime()
         with self._status_lock:
             self._status["running"] = True
 
@@ -343,8 +386,14 @@ class TrackerPoller:
                     self._status["consecutive_errors"] += 1
                     self._status["last_error"] = err_msg
 
-            elapsed = time.monotonic() - cycle_start
-            sleep_for = max(0.2, self.settings.poll_interval_seconds - elapsed)
-            self._stop_event.wait(timeout=sleep_for)
+            # Sleep in short steps, re-reading the interval, so a panel change
+            # shortens or lengthens the wait already in progress.
+            min_rest_until = time.monotonic() + 0.2
+            while not self._stop_event.is_set():
+                now = time.monotonic()
+                wake_at = max(cycle_start + self.current_interval(), min_rest_until)
+                if now >= wake_at:
+                    break
+                self._stop_event.wait(timeout=min(wake_at - now, 1.0))
 
         self._cleanup()

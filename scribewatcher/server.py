@@ -6,6 +6,7 @@ import asyncio
 import copy
 import csv
 import io
+import json
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -31,9 +32,11 @@ from scribewatcher.db import Database, local_day_bounds_utc, utc_now
 from scribewatcher.live import live_mjpeg_generator
 from scribewatcher.poller import TrackerPoller
 from scribewatcher.recorder import RTSPRecorder, list_recordings, purge_all_recordings
+from scribewatcher.runtime import RuntimeSettings, SettingError
 from scribewatcher.sink import SinkPusher
 
 _STATIC_DIR = Path(__file__).parent / "static"
+_SETTINGS_MAX_BODY_BYTES = 4096
 
 
 def _default_local_date(tz_offset_minutes: int) -> str:
@@ -69,6 +72,17 @@ def _check_api_token(request: Request, settings: Settings) -> JSONResponse | Non
     return JSONResponse({"error": "Unauthorized"}, status_code=401)
 
 
+def _require_bearer(request: Request, settings: Settings) -> JSONResponse | None:
+    """Strict guard for settings writes: Bearer API_TOKEN only, and never open when unset."""
+    if not settings.api_token:
+        return JSONResponse({"error": "no token configured"}, status_code=503)
+    auth = request.headers.get("authorization", "").strip()
+    bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if bearer and secrets.compare_digest(bearer.encode(), settings.api_token.encode()):
+        return None
+    return JSONResponse({"error": "Unauthorized"}, status_code=401)
+
+
 def _infer_category(name: str, explicit: str | None) -> str:
     if explicit and explicit.strip():
         return explicit.strip().lower()
@@ -85,9 +99,15 @@ def create_app(
     poller: TrackerPoller | None = None,
     recorder: RTSPRecorder | None = None,
     sink_pusher: SinkPusher | None = None,
+    runtime: RuntimeSettings | None = None,
     auto_start_poller: bool = False,
 ) -> Starlette:
-    """Create the ASGI app wired to the shared SQLite DB, optional poller, and optional recorder."""
+    """Create the ASGI app wired to the shared SQLite DB, optional poller, and optional recorder.
+
+    Pass the same RuntimeSettings the poller and sink pusher read, so panel writes reach them.
+    """
+    if runtime is None:
+        runtime = RuntimeSettings(settings, settings.settings_overrides_path)
 
     @asynccontextmanager
     async def lifespan(_app: Starlette):
@@ -185,6 +205,39 @@ def create_app(
                 },
             }
         )
+
+    async def get_settings(_request: Request) -> JSONResponse:
+        return JSONResponse({"switches": runtime.switches()})
+
+    async def post_settings(request: Request) -> JSONResponse:
+        auth_err = _require_bearer(request, settings)
+        if auth_err is not None:
+            return auth_err
+        raw = await request.body()
+        if len(raw) > _SETTINGS_MAX_BODY_BYTES:
+            return JSONResponse({"error": "Request body too large"}, status_code=413)
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Body must be a JSON object"}, status_code=400)
+        action = body.get("action")
+        key = body.get("key")
+        try:
+            if action == "set":
+                await asyncio.to_thread(runtime.set, key, body.get("value"))
+            elif action == "reset":
+                await asyncio.to_thread(runtime.reset, key)
+            else:
+                return JSONResponse(
+                    {"error": "action must be 'set' or 'reset'"}, status_code=400
+                )
+        except SettingError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except OSError:
+            return JSONResponse({"error": "Could not save settings overrides"}, status_code=500)
+        return JSONResponse({"switches": runtime.switches()})
 
     async def post_event(request: Request) -> JSONResponse:
         auth_err = _check_api_token(request, settings)
@@ -538,6 +591,8 @@ def create_app(
         Route("/", dashboard, methods=["GET"]),
         Route("/api/health", health, methods=["GET"]),
         Route("/api/status", api_status, methods=["GET"]),
+        Route("/api/settings", get_settings, methods=["GET"]),
+        Route("/api/settings", post_settings, methods=["POST"]),
         Route("/event", post_event, methods=["POST"]),
         Route("/api/events", list_events, methods=["GET"]),
         Route("/api/events/{event_id:int}", delete_event, methods=["DELETE"]),

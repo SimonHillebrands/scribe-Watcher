@@ -17,6 +17,7 @@ from scribewatcher.config import Settings
 from scribewatcher.db import Database, seed_demo_day
 from scribewatcher.poller import TrackerPoller
 from scribewatcher.recorder import RTSPRecorder, list_recordings, purge_all_recordings
+from scribewatcher.runtime import RuntimeSettings
 from scribewatcher.server import create_app
 from scribewatcher.sink import SinkPusher
 
@@ -187,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_vlm_benchmark(settings, args)
 
     db = Database(settings.db_path)
+    runtime = RuntimeSettings(settings, settings.settings_overrides_path)
+    runtime.load()
 
     if args.seed_demo:
         counts = seed_demo_day(db, tz_offset_minutes=_local_tz_offset_minutes())
@@ -197,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.poll_once:
-        poller = TrackerPoller(settings, db)
+        poller = TrackerPoller(settings, db, runtime=runtime)
         try:
             obs = poller.poll_once()
             print(
@@ -228,19 +231,20 @@ def main(argv: list[str] | None = None) -> int:
             db.close()
         return 0
 
-    poller = None if args.no_poller else TrackerPoller(settings, db)
+    poller = None if args.no_poller else TrackerPoller(settings, db, runtime=runtime)
     recorder = (
         None
         if (args.no_poller or settings.is_ram_only)
         else RTSPRecorder(settings)
     )
-    sink_pusher = SinkPusher(settings, db)
+    sink_pusher = SinkPusher(settings, db, runtime=runtime)
     app = create_app(
         settings,
         db,
         poller=poller,
         recorder=recorder,
         sink_pusher=sink_pusher,
+        runtime=runtime,
         auto_start_poller=True,
     )
 
