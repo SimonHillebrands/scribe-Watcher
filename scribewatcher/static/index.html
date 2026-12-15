@@ -507,8 +507,11 @@
         <button id="spanToggleBtn" title="Toggle Active Hours vs Full 24h">Span: Active</button>
         <button id="autoRefreshBtn" class="active">Auto: ON</button>
         <button id="exportCsvBtn">Export CSV</button>
+        <button id="svcRestartBtn" title="Restart ScribeWatcher via the supervisor (:8766)">RESTART</button>
+        <button id="svcStopBtn" title="Stop ScribeWatcher via the supervisor (:8766)">STOP</button>
       </div>
     </header>
+    <pre id="svcResult" class="vlm-output" style="display:none; margin-bottom: 16px;"></pre>
 
     <section class="kpis">
       <div class="card">
@@ -1444,6 +1447,51 @@
       document.getElementById("videoPlayer").removeAttribute("src");
       await Promise.all([fetchStatus(), fetchRecordings()]);
     });
+
+    // STOP / RESTART go straight to the supervisor on this host. No START key:
+    // a stopped app serves no page, so starting it is the supervisor page's job.
+    const SVC_TOKEN_KEY = "supervisorToken";
+    const SVC_OUTCOME = {
+      restart: { active: "BACK UP", stopped: "STOPPED", failed: "DIDN'T COME BACK" },
+      stop: { active: "STILL RUNNING", stopped: "STOPPED", failed: "DIDN'T STOP" },
+    };
+
+    async function svcControl(action) {
+      const out = document.getElementById("svcResult");
+      if (action === "stop" && !confirm("Stop ScribeWatcher? This page goes dark until it is started from the supervisor page (:8766).")) return;
+      let token = localStorage.getItem(SVC_TOKEN_KEY);
+      if (!token) {
+        token = (prompt("Supervisor token (stored in this browser only):") || "").trim();
+        if (!token) return;
+        localStorage.setItem(SVC_TOKEN_KEY, token);
+      }
+      out.style.display = "block";
+      out.style.color = "#cbd5e1";
+      out.textContent = action === "restart" ? "Restarting..." : "Stopping...";
+      try {
+        const res = await fetch(`${location.protocol}//${location.hostname}:8766/control`, {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "scribewatcher", action }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) localStorage.removeItem(SVC_TOKEN_KEY);
+        if (!res.ok) {
+          out.style.color = "#fca5a5";
+          out.textContent = `Supervisor answered ${res.status}: ${data.error || ""}`;
+          return;
+        }
+        const label = (SVC_OUTCOME[action] || {})[data.state] || data.state;
+        out.style.color = data.state === "failed" ? "#fca5a5" : "#86efac";
+        out.textContent = `${label}\n\n${(data.log || []).join("\n")}`;
+      } catch (err) {
+        out.style.color = "#fca5a5";
+        out.textContent = `Supervisor unreachable on :8766 (${err})`;
+      }
+    }
+
+    document.getElementById("svcRestartBtn").addEventListener("click", () => svcControl("restart"));
+    document.getElementById("svcStopBtn").addEventListener("click", () => svcControl("stop"));
 
     async function refreshAll() {
       await Promise.all([fetchStatus(), fetchTimeline(), fetchRecordings()]);

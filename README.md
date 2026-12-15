@@ -59,6 +59,17 @@ full annotated list. The essentials:
 | `KNOWN_MEDS` | see `.env.example` | Quick buttons / checklist on the dashboard |
 | `VLM_*` | see `.env.example` | Optional VLM enrichment: LM Studio, Ollama, OpenAI, Gemini, Anthropic |
 | `SINK_URL` / `SINK_TOKEN` | *(blank)* | Push observations to scribe-sink over the tailnet (see below) |
+| `SETTINGS_OVERRIDES_PATH` | `data/settings-overrides.json` | Where panel overrides of runtime switches persist |
+
+### Runtime switches
+
+`GET /api/settings` (open, read-only) lists the switches the panel may change without a
+restart — `tuning` (= `SAVE_DEBUG_SNAPSHOTS`), `poll_interval_seconds` (3–60) and
+`sink_push_interval_seconds` (30–900) — each with its effective `value` and `source`
+(`default`, `.env`, or `panel`). `POST /api/settings` with
+`{"action": "set", "key": ..., "value": ...}` or `{"action": "reset", "key": ...}` needs
+`Authorization: Bearer $API_TOKEN` (503 while `API_TOKEN` is blank). Overrides persist to
+`SETTINGS_OVERRIDES_PATH` and apply from the next poll / push.
 
 ## NFC / webhook med logging
 
@@ -96,6 +107,7 @@ python -m scribewatcher                  # poller + dashboard server
 | `GET /` | Timeline dashboard (single-file HTML) |
 | `GET /api/health` | RAM-only status + frames-saved counter |
 | `GET /api/status` | Poller/recorder/VLM state, latest observation |
+| `GET /api/settings`, `POST /api/settings` | Runtime switches (POST needs Bearer `API_TOKEN`) |
 | `POST /event` | Record med/supplement event (debounced) |
 | `GET /api/events`, `DELETE /api/events/{id}` | List / delete events |
 | `GET /api/timeline?date=YYYY-MM-DD&tz_offset=-300` | Segments, summary, posture series, events |
@@ -117,6 +129,29 @@ the sink announces support). Pushed rows older than `SINK_RETENTION_DAYS` (defau
 pruned locally; unpushed rows are never pruned. Rows carry raw measurements (unsmoothed
 posture, mouth ratio, detection flags) plus an analyzer version stamp; verdicts like the
 activity label stay local, since the sink derives interpretation above raw data.
+
+## Supervisor
+
+`supervisor/` is a stdlib-only process supervisor (system Python 3.12, no venv) that owns
+ScribeWatcher: it starts every `autostart` process in `supervisor/supervisor.toml`, relaunches
+one that exits after 10 s (unless it was stopped through the API), and appends its output to
+`data/service.log` (rotated at 5 MB).
+
+```powershell
+$env:SUPERVISOR_TOKEN = "<long random string>"   # unset = /status and /control answer 503
+py -3.12 supervisor\run.py                         # binds SUPERVISOR_HOST:SUPERVISOR_PORT (127.0.0.1:8766)
+```
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `GET /` | open | Read-only status page (START/STOP/RESTART need the pasted token) |
+| `GET /status` | Bearer | `{"processes": [{name, running, pid, since, restarts, exit_code}]}` |
+| `POST /control` | Bearer | `{"name", "action": "start" \| "stop" \| "restart"}` → `{name, state, log}` |
+
+The dashboard's STOP / RESTART keys call `http://<page host>:8766/control` directly, so the
+supervisor must listen on the address you open the dashboard on. `scripts/run-supervisor.cmd`
+(hidden via `run-supervisor-hidden.vbs`) is the Task Scheduler launcher; it replaces
+`run-scribewatcher.cmd`, which must not run alongside it.
 
 ## Tests
 
