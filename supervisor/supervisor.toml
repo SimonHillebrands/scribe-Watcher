@@ -1,0 +1,13 @@
+# Processes the supervisor owns. One [process.<name>] table each:
+#   cmd        split like a shell argv but never run through a shell; use forward
+#              slashes. A relative program path is resolved against cwd.
+#   cwd        working directory; relative paths are taken from this file's folder.
+#              Output is captured to <cwd>/data/service.log (rotated at 5 MB).
+#   autostart  launch when the supervisor starts.
+#   health_url optional; a start/restart only reports "active" once it answers 2xx.
+
+[process.scribewatcher]
+cmd = ".venv/Scripts/python.exe -m scribewatcher"
+cwd = ".."
+autostart = true
+health_url = "http://127.0.0.1:8765/api/status"
