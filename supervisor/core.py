@@ -20,7 +20,7 @@ import tomllib
 import urllib.request
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -412,7 +412,17 @@ class Supervisor:
                     proc.note(f"tick error: {type(exc).__name__}: {exc}")
 
     def status(self) -> dict[str, Any]:
-        return {"processes": [p.snapshot() for p in self.processes.values()]}
+        # The wire contract carries `since` as ISO 8601 UTC (what the Pi collector
+        # and /os/ expect); snapshots keep the float epoch for internal math.
+        out = []
+        for p in self.processes.values():
+            snap = p.snapshot()
+            if snap["since"] is not None:
+                snap["since"] = datetime.fromtimestamp(
+                    snap["since"], tz=timezone.utc
+                ).isoformat()
+            out.append(snap)
+        return {"processes": out}
 
     def control(self, proc: ManagedProcess, action: str) -> dict[str, Any]:
         """Run an action and report the settled state. Caller holds proc.action_lock."""
@@ -554,10 +564,13 @@ class SupervisorHTTPServer(ThreadingHTTPServer):
         super().__init__(address, _Handler)
 
 
-def _fmt_since(epoch: float | None) -> str:
-    if not epoch:
+def _fmt_since(since_iso: str | None) -> str:
+    if not since_iso:
         return "-"
-    return datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        return datetime.fromisoformat(since_iso).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return "-"
 
 
 def render_status_page(status: dict[str, Any]) -> str:

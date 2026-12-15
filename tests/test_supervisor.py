@@ -6,6 +6,7 @@ running in temp dirs, so nothing here touches the real app, data/, or supervisor
 
 from __future__ import annotations
 
+import datetime
 import json
 import shlex
 import sys
@@ -149,6 +150,9 @@ class TestSupervisorAPI(_SupervisorCase):
         )
         self.assertTrue(proc["running"])
         self.assertIsInstance(proc["pid"], int)
+        # The wire contract: `since` is ISO 8601 (the Pi collector nulls non-strings).
+        self.assertIsInstance(proc["since"], str)
+        datetime.datetime.fromisoformat(proc["since"])
 
     def test_open_page_and_404_and_preflight(self) -> None:
         code, headers, payload = self.request("GET", "/", token=None)
