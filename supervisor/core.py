@@ -312,7 +312,16 @@ class ManagedProcess:
             proc = self._proc
         if proc is not None and proc.poll() is None:
             self.note(f"stopping {self.name} (pid {proc.pid})")
-            proc.terminate()
+            if os.name == "nt":
+                # TerminateProcess reaches only the direct child; the app's own
+                # children (ffmpeg recorder, venv-stub grandchildren) would survive
+                # and keep their camera RTSP sessions. Kill the whole tree.
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    capture_output=True,
+                )
+            else:
+                proc.terminate()
             try:
                 proc.wait(timeout=self.stop_grace)
             except subprocess.TimeoutExpired:
