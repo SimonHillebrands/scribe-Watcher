@@ -11,3 +11,12 @@ cmd = ".venv/Scripts/python.exe -m scribewatcher"
 cwd = ".."
 autostart = true
 health_url = "http://127.0.0.1:8765/api/status"
+
+# Scribe laptop tracker (Scribe repo, Laptop/): records the app in front and
+# input for scribe-sink's desktop_states. No HTTP surface, so no health_url;
+# its own data/log live in %LOCALAPPDATA%/Scribe. Adopted from the standalone
+# "Scribe laptop tracker" scheduled task 2026-12-15 (satellite-hub spec).
+[process.scribe_tracker]
+cmd = "C:/Users/Simon/AppData/Local/Scribe/Laptop/app/ScribeLaptop.exe"
+cwd = "C:/Users/Simon/AppData/Local/Scribe/Laptop/app"
+autostart = true
