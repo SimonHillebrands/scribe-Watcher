@@ -49,6 +49,7 @@ class TrackerPoller:
 
         self._talking_window: deque[bool] = deque(maxlen=max(1, settings.talking_window_size))
         self._posture_window: deque[float] = deque(maxlen=3)
+        self._prev_small_gray: Any = None  # 160x90 grayscale of the previous poll frame (RAM only)
         self._last_vlm_monotonic: float = 0.0
         self._prev_activity: str | None = None
         self._prev_cup_detected: bool = False
@@ -197,6 +198,24 @@ class TrackerPoller:
             raise SnapshotError("RTSP frame JPEG encode failed")
         return frame, buf.tobytes()
 
+    def _compute_scene_delta(self, frame_bgr: Any) -> float | None:
+        """Mean absolute pixel difference vs the previous poll frame, normalized to 0..1.
+
+        Computed on a 160x90 grayscale thumbnail held in RAM; a scene change such as
+        the laptop lid opening or closing spikes this while ordinary sitting stays low.
+        Returns None on the first frame after startup.
+        """
+        import cv2
+        import numpy as np
+
+        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(gray, (160, 90), interpolation=cv2.INTER_AREA).astype(np.int16)
+        prev = self._prev_small_gray
+        self._prev_small_gray = small
+        if prev is None:
+            return None
+        return round(float(np.abs(small - prev).mean()) / 255.0, 4)
+
     def poll_once(self) -> ObservationResult:
         """Execute one strict RAM-only poll cycle and persist structured metadata."""
         self._apply_runtime()
@@ -216,6 +235,9 @@ class TrackerPoller:
                         frame_bgr = decode_jpeg_in_ram(jpeg_bytes)
 
             obs = self._analyzer.analyze(frame_bgr, jpeg_bytes)
+
+            if frame_bgr is not None:
+                obs.scene_delta = self._compute_scene_delta(frame_bgr)
 
             # 3-frame rolling median on posture_score to suppress single-frame Pose jitter.
             # The raw score stays in the stored row (the sink re-derives above raw data);

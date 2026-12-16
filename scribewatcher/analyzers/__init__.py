@@ -23,6 +23,9 @@ class ObservationResult:
     head_pitch: float | None = None
     phone_detected: bool = False
     cup_detected: bool = False
+    laptop_detected: bool = False
+    laptop_conf: float | None = None
+    scene_delta: float | None = None  # mean abs pixel diff vs previous poll frame, 0..1; set by the poller
     drinking_detected: bool = False
     talking_proxy: bool = False
     mouth_open_ratio: float | None = None

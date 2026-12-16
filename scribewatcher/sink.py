@@ -86,6 +86,7 @@ def serialize_observation(row: dict[str, Any], *, analyzer_suffix: str = "") -> 
         "person_count": person_count,
         "phone_detected": bool(row.get("phone_detected")),
         "cup_detected": bool(row.get("cup_detected")),
+        "laptop_detected": bool(row.get("laptop_detected")),
         "drinking_detected": bool(row.get("drinking_detected")),
         "talking_proxy": bool(row.get("talking_proxy")),
     }
@@ -96,6 +97,8 @@ def serialize_observation(row: dict[str, Any], *, analyzer_suffix: str = "") -> 
         ("head_yaw", _clamp(row.get("head_yaw"), -90.0, 90.0)),
         ("head_pitch", _clamp(row.get("head_pitch"), -90.0, 90.0)),
         ("mouth_open_ratio", _clamp(row.get("mouth_open_ratio"), 0.0, 2.0)),
+        ("laptop_conf", _clamp(row.get("laptop_conf"), 0.0, 1.0)),
+        ("scene_delta", _clamp(row.get("scene_delta"), 0.0, 1.0)),
         ("inference_ms", _clamp(row.get("inference_ms"), 0.0, 1e9)),
         ("drink_type", drink_type),
     ):

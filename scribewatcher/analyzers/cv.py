@@ -471,9 +471,9 @@ class CVAnalyzer:
         # Respect debug_min_confidence (default 0.25) to filter out noisy low-prob clutter.
         debug_mode = self.settings.save_debug_snapshots
         min_conf = (
-            max(0.05, min(self.settings.debug_min_confidence, self.settings.phone_confidence, self.settings.yolo_confidence))
+            max(0.05, min(self.settings.debug_min_confidence, self.settings.phone_confidence, self.settings.yolo_confidence, self.settings.laptop_confidence))
             if debug_mode
-            else min(self.settings.yolo_confidence, self.settings.phone_confidence)
+            else min(self.settings.yolo_confidence, self.settings.phone_confidence, self.settings.laptop_confidence)
         )
         detect_classes = (
             None
@@ -492,6 +492,7 @@ class CVAnalyzer:
         max_person_conf = 0.0
         primary_person_box: tuple[int, int, int, int] | None = None
         phone_detected = False
+        laptop_conf_max = 0.0
         cup_detected = False
         objects_seen: list[str] = []
         drawn_boxes: list[tuple[int, int, int, int, str, float, bool]] = []
@@ -507,7 +508,7 @@ class CVAnalyzer:
             offset_y: int = 0,
             from_crop: bool = False,
         ) -> None:
-            nonlocal person_count, max_person_conf, primary_person_box, phone_detected
+            nonlocal person_count, max_person_conf, primary_person_box, phone_detected, laptop_conf_max
             if not res_list:
                 return
             boxes = res_list[0].boxes
@@ -557,6 +558,10 @@ class CVAnalyzer:
                     continue
 
                 if cls_id in (COCO_LAPTOP, COCO_BOOK) and not from_crop:
+                    # Full-frame pass only, so the measurement means the same thing
+                    # whether or not tuning mode widened the zoom pass's class list.
+                    if cls_id == COCO_LAPTOP:
+                        laptop_conf_max = max(laptop_conf_max, conf)
                     if conf >= self.settings.yolo_confidence:
                         objects_seen.append(raw_name)
                         drawn_boxes.append((x1, y1, x2, y2, raw_name, conf, True))
@@ -763,6 +768,8 @@ class CVAnalyzer:
             meta["debug_detections"] = sorted(
                 debug_detections, key=lambda d: d["conf"], reverse=True
             )[:10]
+        laptop_detected = laptop_conf_max >= self.settings.laptop_confidence
+
         return ObservationResult(
             presence=presence,
             activity=activity,
@@ -773,6 +780,8 @@ class CVAnalyzer:
             head_pitch=head_pitch,
             phone_detected=phone_detected,
             cup_detected=cup_detected,
+            laptop_detected=laptop_detected,
+            laptop_conf=round(laptop_conf_max, 3) if laptop_detected else None,
             drinking_detected=drinking_detected,
             talking_proxy=talking_proxy,
             mouth_open_ratio=mar,

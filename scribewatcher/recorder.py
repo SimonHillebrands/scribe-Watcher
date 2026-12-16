@@ -146,6 +146,128 @@ def prune_old_recordings(
     }
 
 
+_compress_encoder_cache: str | None = None
+
+
+def _pick_hevc_encoder(ffmpeg_path: str) -> str:
+    """Prefer the GPU encoder (hevc_amf on this box); fall back to libx265."""
+    global _compress_encoder_cache
+    if _compress_encoder_cache is None:
+        try:
+            out = subprocess.run(
+                [ffmpeg_path, "-hide_banner", "-encoders"],
+                capture_output=True, text=True, timeout=20,
+            ).stdout
+            _compress_encoder_cache = "hevc_amf" if "hevc_amf" in out else "libx265"
+        except Exception:
+            _compress_encoder_cache = "libx265"
+    return _compress_encoder_cache
+
+
+def _clip_width(path: Path) -> int:
+    cap = cv2.VideoCapture(str(path))
+    try:
+        return int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    finally:
+        cap.release()
+
+
+def compress_old_recordings(
+    recording_dir: Path,
+    *,
+    after_hours: float,
+    target_width: int,
+    ffmpeg_path: str = "ffmpeg",
+    max_files: int = 20,
+    now_epoch: float | None = None,
+    stop_event: threading.Event | None = None,
+    transcode=None,
+) -> dict[str, Any]:
+    """Re-encode finished clips older than after_hours to target_width HEVC in place.
+
+    The clip keeps its name and mtime (so retention pruning is unaffected); a clip
+    whose width is already <= target_width is left alone, which also makes the pass
+    idempotent. Output replaces the original only when the transcode succeeded and
+    actually shrank the file.
+    """
+    result = {"compressed": 0, "freed_mb": 0.0, "failed": 0}
+    video_dir = recording_dir / "video"
+    if after_hours <= 0 or not video_dir.exists():
+        return result
+
+    now = now_epoch if now_epoch is not None else time.time()
+    cutoff = now - after_hours * 3600.0
+    candidates = []
+    for path in video_dir.rglob("*.mp4"):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if st.st_mtime < cutoff:
+            candidates.append((st.st_mtime, st.st_size, path))
+    candidates.sort()  # oldest first
+
+    done = 0
+    for mtime, size, path in candidates:
+        if done >= max_files or (stop_event is not None and stop_event.is_set()):
+            break
+        try:
+            if _clip_width(path) <= target_width:
+                continue
+            if transcode is not None:
+                ok, new_size = transcode(path, target_width)
+            else:
+                ok, new_size = _transcode_clip(path, target_width, ffmpeg_path)
+            if ok and new_size < size:
+                try:
+                    import os
+                    os.utime(path, (mtime, mtime))
+                except OSError:
+                    pass
+                result["compressed"] += 1
+                result["freed_mb"] += (size - new_size) / (1024 * 1024)
+            done += 1
+        except Exception as exc:
+            result["failed"] += 1
+            done += 1
+            logger.warning("Compression failed for %s: %s", path.name, exc)
+    result["freed_mb"] = round(result["freed_mb"], 2)
+    return result
+
+
+def _transcode_clip(path: Path, target_width: int, ffmpeg_path: str) -> tuple[bool, int]:
+    """Transcode one clip next to itself and atomically replace it. Returns (ok, new_size)."""
+    import os
+
+    encoder = _pick_hevc_encoder(ffmpeg_path)
+    tmp = path.with_name(path.stem + ".compress_tmp.mp4")
+    base = [
+        ffmpeg_path, "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(path),
+        "-vf", f"scale={target_width}:-2",
+        "-an", "-sn",
+        "-movflags", "+faststart",
+    ]
+    attempts = []
+    if encoder == "hevc_amf":
+        attempts.append(base + ["-c:v", "hevc_amf", "-rc", "cqp", "-qp_i", "26", "-qp_p", "28", str(tmp)])
+    attempts.append(base + ["-c:v", "libx265", "-preset", "fast", "-crf", "28", "-tag:v", "hvc1", str(tmp)])
+    for cmd in attempts:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                new_size = tmp.stat().st_size
+                os.replace(tmp, path)
+                return True, new_size
+        except Exception:
+            pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return False, 0
+
+
 def purge_all_recordings(recording_dir: Path) -> dict[str, Any]:
     """Immediately delete all tuning video chunks and debug snapshots inside recording_dir."""
     deleted_files = 0
@@ -336,6 +458,29 @@ class RTSPRecorder:
                     )
             except Exception as exc:
                 logger.warning("Recording retention prune error: %s", exc)
+            try:
+                if self.settings.recording_compress_after_hours > 0:
+                    cres = compress_old_recordings(
+                        self.settings.recording_dir,
+                        after_hours=self.settings.recording_compress_after_hours,
+                        target_width=self.settings.recording_compress_width,
+                        ffmpeg_path=self.settings.ffmpeg_path,
+                        stop_event=self._stop_event,
+                    )
+                    if cres["compressed"] or cres["failed"]:
+                        with self._lock:
+                            self._state["compressed_files_total"] = (
+                                self._state.get("compressed_files_total", 0) + cres["compressed"]
+                            )
+                        logger.info(
+                            "Compressed %d clip(s) to %dpx HEVC (freed %.1f MB, failed=%d)",
+                            cres["compressed"],
+                            self.settings.recording_compress_width,
+                            cres["freed_mb"],
+                            cres["failed"],
+                        )
+            except Exception as exc:
+                logger.warning("Recording compression error: %s", exc)
             # Re-check every 15 minutes
             self._stop_event.wait(timeout=900.0)
 

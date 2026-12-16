@@ -58,6 +58,21 @@ class TestSinkPusher(unittest.TestCase):
         client = httpx.Client(transport=httpx.MockTransport(recording_handler))
         return SinkPusher(self.settings, self.db, http_client=client)
 
+    def test_laptop_and_scene_delta_metrics(self) -> None:
+        # Detected: bool flag plus its confidence and the frame delta travel as metrics.
+        _insert_obs(self.db, 1, laptop_detected=True, laptop_conf=0.42, scene_delta=0.0317)
+        m = serialize_observation(self.db.get_observations_after_id(0)[0])["metrics"]
+        self.assertIs(m["laptop_detected"], True)
+        self.assertEqual(m["laptop_conf"], 0.42)
+        self.assertEqual(m["scene_delta"], 0.0317)
+
+        # Not detected / not measured: flag is False, numbers are absent keys, never null.
+        _insert_obs(self.db, 1, start=BASE_TS + timedelta(hours=1))
+        m2 = serialize_observation(self.db.get_observations_after_id(0)[1])["metrics"]
+        self.assertIs(m2["laptop_detected"], False)
+        self.assertNotIn("laptop_conf", m2)
+        self.assertNotIn("scene_delta", m2)
+
     def test_serialization_matches_contract(self) -> None:
         # Old-style row: smoothed in the column, raw in meta; VLM supplies the drink type.
         _insert_obs(

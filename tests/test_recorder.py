@@ -15,6 +15,7 @@ from scribewatcher.analyzers.cv import compute_head_roi, stamp_debug_hud
 from scribewatcher.config import Settings, redact_url
 from scribewatcher.db import Database
 from scribewatcher.recorder import (
+    compress_old_recordings,
     list_recordings,
     prune_old_recordings,
     purge_all_recordings,
@@ -30,6 +31,52 @@ class TestRecorderAndTuning(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def test_compress_pass_targets_only_old_wide_clips_and_keeps_mtime(self) -> None:
+        video = self.rec_dir / "video"
+        video.mkdir(parents=True)
+        now = time.time()
+        old_wide = video / "a_old_wide.mp4"
+        old_narrow = video / "b_old_narrow.mp4"
+        fresh_wide = video / "c_fresh_wide.mp4"
+        for p in (old_wide, old_narrow, fresh_wide):
+            p.write_bytes(b"x" * 10_000)
+        old_mtime = now - 8 * 3600
+        os.utime(old_wide, (old_mtime, old_mtime))
+        os.utime(old_narrow, (old_mtime, old_mtime))
+
+        widths = {"a_old_wide.mp4": 2560, "b_old_narrow.mp4": 1280, "c_fresh_wide.mp4": 2560}
+        transcoded: list[str] = []
+
+        def fake_transcode(path: Path, target_width: int) -> tuple[bool, int]:
+            path.write_bytes(b"y" * 2_000)
+            transcoded.append(path.name)
+            return True, 2_000
+
+        from unittest.mock import patch
+
+        with patch("scribewatcher.recorder._clip_width", side_effect=lambda p: widths[p.name]):
+            res = compress_old_recordings(
+                self.rec_dir,
+                after_hours=6.0,
+                target_width=1280,
+                now_epoch=now,
+                transcode=fake_transcode,
+            )
+
+        # Only the old wide clip is touched; narrow (already compressed) and fresh are skipped.
+        self.assertEqual(transcoded, ["a_old_wide.mp4"])
+        self.assertEqual(res["compressed"], 1)
+        self.assertAlmostEqual(res["freed_mb"], 8_000 / (1024 * 1024), places=2)
+        # mtime preserved so retention pruning still sees the clip's true age
+        self.assertAlmostEqual(old_wide.stat().st_mtime, old_mtime, delta=2)
+        self.assertEqual(fresh_wide.read_bytes()[:1], b"x")
+
+        # Disabled pass does nothing
+        res_off = compress_old_recordings(
+            self.rec_dir, after_hours=0.0, target_width=1280, now_epoch=now, transcode=fake_transcode
+        )
+        self.assertEqual(res_off["compressed"], 0)
 
     def test_rtsp_url_redaction(self) -> None:
         raw = "rtsp://admin:MyP@ss123@192.168.1.50:554/h264Preview_01_main"

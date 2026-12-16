@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS observations (
     head_pitch REAL,
     phone_detected INTEGER NOT NULL DEFAULT 0,
     cup_detected INTEGER NOT NULL DEFAULT 0,
+    laptop_detected INTEGER NOT NULL DEFAULT 0,
+    laptop_conf REAL,
+    scene_delta REAL,
     drinking_detected INTEGER NOT NULL DEFAULT 0,
     talking_proxy INTEGER NOT NULL DEFAULT 0,
     mouth_open_ratio REAL,
@@ -118,6 +121,13 @@ class Database:
                 self._conn.execute(
                     "ALTER TABLE observations ADD COLUMN drinking_detected INTEGER NOT NULL DEFAULT 0"
                 )
+            for col, decl in (
+                ("laptop_detected", "INTEGER NOT NULL DEFAULT 0"),
+                ("laptop_conf", "REAL"),
+                ("scene_delta", "REAL"),
+            ):
+                if col not in cols:
+                    self._conn.execute(f"ALTER TABLE observations ADD COLUMN {col} {decl}")
             self._conn.commit()
 
     def close(self) -> None:
@@ -144,9 +154,10 @@ class Database:
                 INSERT INTO observations (
                     ts, source, presence, activity, confidence,
                     posture_score, slouch_angle, head_yaw, head_pitch,
-                    phone_detected, cup_detected, drinking_detected, talking_proxy, mouth_open_ratio,
+                    phone_detected, cup_detected, laptop_detected, laptop_conf, scene_delta,
+                    drinking_detected, talking_proxy, mouth_open_ratio,
                     person_count, inference_ms, analyzer, vlm_json, meta_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ts_str,
@@ -160,6 +171,9 @@ class Database:
                     obs.head_pitch,
                     1 if obs.phone_detected else 0,
                     1 if obs.cup_detected else 0,
+                    1 if obs.laptop_detected else 0,
+                    obs.laptop_conf,
+                    obs.scene_delta,
                     1 if obs.drinking_detected else 0,
                     1 if obs.talking_proxy else 0,
                     obs.mouth_open_ratio,
@@ -510,6 +524,9 @@ class Database:
             "head_pitch": row["head_pitch"],
             "phone_detected": bool(row["phone_detected"]),
             "cup_detected": bool(row["cup_detected"]),
+            "laptop_detected": bool(row["laptop_detected"]) if "laptop_detected" in row.keys() else False,
+            "laptop_conf": row["laptop_conf"] if "laptop_conf" in row.keys() else None,
+            "scene_delta": row["scene_delta"] if "scene_delta" in row.keys() else None,
             "drinking_detected": bool(row["drinking_detected"]) if "drinking_detected" in row.keys() else False,
             "talking_proxy": bool(row["talking_proxy"]),
             "mouth_open_ratio": row["mouth_open_ratio"],

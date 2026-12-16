@@ -82,6 +82,10 @@ class Settings:
     recording_segment_seconds: int = 120
     recording_retention_days: float = 7.0
     recording_max_gb: float = 15.0
+    # Compress finished clips older than this many hours to ~1280-wide HEVC
+    # (hardware encoder when available). 0 disables compression.
+    recording_compress_after_hours: float = 0.0
+    recording_compress_width: int = 1280
     snapshot_max_count: int = 500
     ffmpeg_path: str = "ffmpeg"
 
@@ -91,6 +95,7 @@ class Settings:
     yolo_model: str = "yolov8n.pt"
     yolo_confidence: float = 0.35
     phone_confidence: float = 0.30
+    laptop_confidence: float = 0.30
     debug_min_confidence: float = 0.25
     mouth_open_threshold: float = 0.18
     talking_window_size: int = 3
@@ -213,6 +218,8 @@ class Settings:
             recording_segment_seconds=max(30, _env_int("RECORDING_SEGMENT_SECONDS", 120)),
             recording_retention_days=max(0.0, _env_float("RECORDING_RETENTION_DAYS", 7.0)),
             recording_max_gb=max(0.0, _env_float("RECORDING_MAX_GB", 15.0)),
+            recording_compress_after_hours=max(0.0, _env_float("RECORDING_COMPRESS_AFTER_HOURS", 0.0)),
+            recording_compress_width=max(320, _env_int("RECORDING_COMPRESS_WIDTH", 1280)),
             snapshot_max_count=max(0, _env_int("SNAPSHOT_MAX_COUNT", 500)),
             ffmpeg_path=os.getenv("FFMPEG_PATH", "ffmpeg").strip() or "ffmpeg",
             analyzer_mode=mode,
@@ -220,6 +227,7 @@ class Settings:
             yolo_model=os.getenv("YOLO_MODEL", "yolov8n.pt").strip(),
             yolo_confidence=_env_float("YOLO_CONFIDENCE", 0.35),
             phone_confidence=_env_float("PHONE_CONFIDENCE", 0.30),
+            laptop_confidence=_env_float("LAPTOP_CONFIDENCE", 0.30),
             debug_min_confidence=_env_float("DEBUG_MIN_CONFIDENCE", 0.25),
             mouth_open_threshold=_env_float("MOUTH_OPEN_THRESHOLD", 0.18),
             talking_window_size=_env_int("TALKING_WINDOW_SIZE", 3),
