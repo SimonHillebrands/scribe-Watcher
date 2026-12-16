@@ -175,12 +175,24 @@ Each decision states the choice, why, what breaks the alternative, and the unit 
   - `tests/test_backfill.py::TestBackfill::test_local_dir_backfill_is_idempotent_and_preserves_raw_posture`
   - `tests/test_backfill.py::TestBackfill::test_reolink_sd_http_client_search_download_and_skip_covered`
 
----
+### `D-13` — Laptop work is detected by the object, not head pose; scene_delta is the keyframe primitive
+- **Choice:** Record `laptop_detected`/`laptop_conf` from the full-frame YOLO pass (`LAPTOP_CONFIDENCE`, default 0.30) and `scene_delta` (mean abs pixel diff vs the previous poll frame, 160×90 grayscale, 0..1, computed by the poller). Laptop-vs-desktop classification stays a sink-side derivation thresholding a windowed `laptop_detected` rate (measured 2026-12-15: 42% of frames during laptop work vs ~0% at the desktop); `scene_delta` spikes on lid open/close and can later gate VLM keyframe evaluation.
+- **Why:** A monitor sits behind the laptop, so head yaw/pitch cannot separate the two modes; the open lid occluding the right of frame is the real signal.
+- **What breaks the alternative:** Head-pose thresholds misclassify all second-monitor desktop work as laptop work; per-frame laptop detection alone is too noisy (0.40 median conf) without windowed aggregation.
+- **Backed by tests:**
+  - `tests/test_sink_push.py::TestSinkPusher::test_laptop_and_scene_delta_metrics`
+
+### `D-14` — Tuning clips compress in place to width-capped HEVC after a few hours
+- **Choice:** The recorder's prune loop re-encodes clips older than `RECORDING_COMPRESS_AFTER_HOURS` (0 = off) to `RECORDING_COMPRESS_WIDTH` HEVC via `hevc_amf` (GPU) with `libx265` fallback, keeping each clip's name and mtime; clips already at or below the target width are skipped, making the pass idempotent. Recordings live on the large drive (`RECORDING_DIR=E:/scribewatcher/recordings`, 120 GB cap).
+- **Why:** Stream-copied main-stream clips run ~31 GB/day and exhausted the 15 GB cap by mid-morning; compressed ~5 GB/day holds weeks of tuning footage for review.
+- **What breaks the alternative:** Raising only the cap fills the system drive (43 GB free); recording the sub-stream instead loses the detail tuning review exists for.
+- **Backed by tests:**
+  - `tests/test_recorder.py::TestRecorderAndTuning::test_compress_pass_targets_only_old_wide_clips_and_keeps_mtime`
 
 ## 4. Contract Surfaces
 
 ### Local SQLite Schema (`data/scribewatcher.db`, WAL mode)
-- `observations`: `id`, `ts` (UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`), `source`, `presence`, `activity`, `confidence`, `posture_score` *(raw)*, `slouch_angle`, `head_yaw`, `head_pitch`, `phone_detected`, `cup_detected`, `drinking_detected`, `talking_proxy`, `mouth_open_ratio`, `person_count`, `inference_ms`, `analyzer`, `vlm_json`, `meta_json`.
+- `observations`: `id`, `ts` (UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`), `source`, `presence`, `activity`, `confidence`, `posture_score` *(raw)*, `slouch_angle`, `head_yaw`, `head_pitch`, `phone_detected`, `cup_detected`, `laptop_detected`, `laptop_conf`, `scene_delta`, `drinking_detected`, `talking_proxy`, `mouth_open_ratio`, `person_count`, `inference_ms`, `analyzer`, `vlm_json`, `meta_json`.
 - `events`: `id`, `ts`, `category` (`med`|`supplement`|...), `name`, `source`, `notes`, `meta_json`.
 - `sync_state`: `key` (`sink_last_pushed_id`), `value`.
 
@@ -204,6 +216,9 @@ Each decision states the choice, why, what breaks the alternative, and the unit 
         "head_yaw": -2.1,
         "head_pitch": 4.3,
         "mouth_open_ratio": 0.05,
+        "laptop_detected": true,
+        "laptop_conf": 0.42,
+        "scene_delta": 0.0317,
         "inference_ms": 96.4
       }
     }
