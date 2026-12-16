@@ -11,10 +11,12 @@ import numpy as np
 
 from scribewatcher.analyzers import ObservationResult
 from scribewatcher.analyzers.cv import (
+    POSE_CORE_MIN_VISIBILITY,
     classify_activity,
     compute_mouth_open_ratio,
     compute_posture_metrics,
     is_active_drinking,
+    pose_core_visibility,
 )
 from scribewatcher.analyzers.vlm import parse_vlm_json
 from scribewatcher.camera import SnapshotError, decode_jpeg_in_ram
@@ -72,6 +74,23 @@ class TestAnalyzersAndCamera(unittest.TestCase):
         self.assertGreater(upright_score, 90.0)
         self.assertLess(slouched_score, upright_score - 30.0)
         self.assertGreater(slouched_angle, upright_slouch)
+
+    def test_pose_only_presence_requires_credible_core_landmarks(self) -> None:
+        # Real seated person (values measured from day and night-IR frames): >=0.98
+        real = _make_pose_landmarks(ear_x=0.50, ear_y=0.45)
+        self.assertGreaterEqual(pose_core_visibility(real), POSE_CORE_MIN_VISIBILITY)
+
+        # Night-IR hallucination on a plate (measured 2026-12-15 19:39 frame):
+        # nose visibility 0.306, most landmarks below 0.5 -> must fail the gate.
+        fake = _make_pose_landmarks(ear_x=0.37, ear_y=0.95)
+        fake[0] = {"x": 0.37, "y": 1.05, "visibility": 0.306}
+        fake[11] = {"x": 0.30, "y": 0.99, "visibility": 0.45}
+        fake[12] = {"x": 0.45, "y": 1.01, "visibility": 0.92}
+        self.assertLess(pose_core_visibility(fake), POSE_CORE_MIN_VISIBILITY)
+
+        # Degenerate input never passes the gate
+        self.assertEqual(pose_core_visibility([]), 0.0)
+        self.assertEqual(pose_core_visibility([{"x": 0.1, "y": 0.1}] * 15), 0.0)
 
     def test_posture_side_angle_does_not_explode_and_3d_world_slouch(self) -> None:
         # Side profile: left and right shoulders nearly overlap horizontally (sdx=0.01)

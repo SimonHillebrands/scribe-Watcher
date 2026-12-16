@@ -14,6 +14,12 @@ from scribewatcher.config import Settings
 
 # Standard COCO class IDs for YOLOv8
 COCO_PERSON = 0
+
+# A pose that YOLO does not corroborate must carry credible core landmarks (nose and
+# both shoulders): night-IR hallucinations on static objects score ~0.3 visibility
+# there, while a real seated person measures >=0.98 even in grainy night frames.
+POSE_CORE_LANDMARKS = (0, 11, 12)
+POSE_CORE_MIN_VISIBILITY = 0.6
 COCO_BOTTLE = 39
 COCO_WINE_GLASS = 40
 COCO_CUP = 41
@@ -79,6 +85,19 @@ def _get_xyz(lm: Any) -> tuple[float, float, float, float]:
         float(getattr(lm, "z", 0.0)),
         float(getattr(lm, "visibility", 1.0)),
     )
+
+
+def pose_core_visibility(pose_landmarks: Sequence[Any]) -> float:
+    """Lowest visibility among the core pose landmarks (nose, both shoulders)."""
+    try:
+        vals: list[float] = []
+        for i in POSE_CORE_LANDMARKS:
+            lm = pose_landmarks[i]
+            vis = lm.get("visibility", 0.0) if isinstance(lm, dict) else getattr(lm, "visibility", 0.0)
+            vals.append(float(vis))
+        return min(vals)
+    except (IndexError, TypeError, ValueError):
+        return 0.0
 
 
 def compute_posture_metrics(
@@ -618,6 +637,7 @@ class CVAnalyzer:
         head_roi: tuple[int, int, int, int] | None = None
         face_detected_via = None
         pose_source = None
+        pose_discarded_vis: float | None = None
 
         try:
             pose_res = self._pose.process(rgb)
@@ -653,6 +673,18 @@ class CVAnalyzer:
                             world_landmarks = crop_pose.pose_world_landmarks.landmark
                 finally:
                     del p_crop
+
+            if pose_landmarks is not None and person_count == 0:
+                core_vis = pose_core_visibility(pose_landmarks)
+                if core_vis < POSE_CORE_MIN_VISIBILITY:
+                    # Hallucination guard: without a YOLO person, an implausible pose
+                    # (e.g. a skeleton on a plate in night-IR) must not assert presence
+                    # or contribute posture angles.
+                    pose_discarded_vis = round(core_vis, 3)
+                    pose_present = False
+                    pose_landmarks = None
+                    world_landmarks = None
+                    pose_source = None
 
             if pose_landmarks is not None:
                 pose_score, slouch_angle, head_yaw, head_pitch = compute_posture_metrics(
@@ -723,6 +755,8 @@ class CVAnalyzer:
             meta["face_roi"] = face_detected_via
         if pose_source:
             meta["pose_source"] = pose_source
+        if pose_discarded_vis is not None:
+            meta["pose_discarded_vis"] = pose_discarded_vis
         if bg_drink_count:
             meta["bg_drinks_ignored"] = bg_drink_count
         if debug_mode and debug_detections:
